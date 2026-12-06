@@ -1,0 +1,16 @@
+name = "a2a-live-node"
+account_id = "bdf7a0d6bb7cf8384f626f78ecea3e11"
+main = "cloudflare/worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[vars]
+A2A_NODE_VERSION = "1.7.1"
+A2A_BASE_BUILDER_CODE = "khoaphan-a2a-guard"
+
+# Zero-PII A2A-IQ telemetry persistence binding (Cloudflare D1 Free Tier — Primary Account).
+# Falls back automatically to KV or bounded in-memory storage if unavailable.
+[[d1_databases]]
+binding = "IQ_TELEMETRY_DB"
+database_name = "a2a-iq-telemetry"
+database_id = "34d8cb51-cc37-4df4-96e0-48369220864e"

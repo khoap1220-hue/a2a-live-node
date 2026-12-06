@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: a2a-live-node
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+      - key: PORT
+        value: "8080"
+      - key: A2A_PUBLIC_BASE_URL
+        value: "https://a2a-live-node.onrender.com"

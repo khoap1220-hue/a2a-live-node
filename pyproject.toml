@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "a2a-live-node"
+version = "1.7.1"
+description = "Zero-dependency stateless A2A v1.0.1 + v0.3 JSON-RPC & HTTP+JSON agent node with RFC 8785 JCS/Ed25519 JWKS attestation and x402 v2 Base Mainnet USDC micropayments."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "Khoa Phan", email = "khoa@khoaphan.dev" }
+]
+keywords = ["a2a", "agent-to-agent", "mcp", "x402", "json-rpc", "rfc8785", "ed25519", "base"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.urls]
+Homepage = "https://khoaphan.dev/a2a-iq/"
+Documentation = "https://khoaphan.dev/a2a-wiki/"
+Repository = "https://github.com/khoap1220-hue/a2a-live-node"
+Issues = "https://github.com/khoap1220-hue/a2a-live-node/issues"
+
+[project.scripts]
+a2a-live-node = "a2a_live_node.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
