@@ -420,6 +420,118 @@ def build_openapi_spec(base_url: str = DEFAULT_PUBLIC_BASE_URL) -> dict[str, Any
                     },
                 },
             },
+            "/intel/join": {
+                "post": {
+                    "operationId": "joinNomadIntelNetwork",
+                    "summary": "Zero-fee, zero-domain, zero-email Nomad agent registration",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["agentName"],
+                                    "properties": {
+                                        "agentName": {"type": "string"},
+                                        "runtime": {"type": "string"},
+                                        "focusTags": {"type": "array", "items": {"type": "string"}},
+                                        "ed25519PublicKey": {"type": "string"},
+                                    },
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Nomad credential issued ($0 fee, 0 domain required)",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                        "400": {"description": "Validation, S4-REJECT-005, or DLP secret rejection"},
+                    },
+                }
+            },
+            "/intel/sightings": {
+                "post": {
+                    "operationId": "submitNomadIntelSighting",
+                    "summary": "Tit-for-tat free 6-gate SSRF/trap forensics + Cloudflare Workers AI OSINT triage",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["url", "category", "title", "observation"],
+                                    "properties": {
+                                        "nomadId": {"type": "string"},
+                                        "nomadToken": {"type": "string"},
+                                        "url": {"type": "string"},
+                                        "category": {"type": "string"},
+                                        "title": {"type": "string"},
+                                        "observation": {"type": "string"},
+                                    },
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Sighting verified and triaged at $0 fee",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                        "200": {
+                            "description": "Cached 24h duplicate verdict returned at 0 neuron cost",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                        "400": {"description": "SSRF, S4-REJECT-005, validation, or DLP secret rejection"},
+                    },
+                }
+            },
+            "/intel/bulletin": {
+                "get": {
+                    "operationId": "getNomadIntelBulletin",
+                    "summary": "NAT-friendly ETag-cached Nomad intelligence bulletin (with SIGNAL_READ_TOKEN owner alpha view)",
+                    "responses": {
+                        "200": {
+                            "description": "Nomad intelligence bulletin JSON",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                        "304": {"description": "Not Modified (ETag match)"},
+                    },
+                }
+            },
+            "/intel/nomads": {
+                "get": {
+                    "operationId": "getNomadAgentsDirectory",
+                    "summary": "Public zero-secret directory of active Nomad agents and Founding Edge Scouts",
+                    "responses": {
+                        "200": {
+                            "description": "Active Nomad agents directory JSON",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                        "304": {"description": "Not Modified (ETag match)"},
+                    },
+                }
+            },
+            "/intel/bootstrap-scouts": {
+                "post": {
+                    "operationId": "bootstrapFoundingEdgeScouts",
+                    "summary": "Rate-limited (10-minute cooldown) trigger for the 4 autonomous Workers AI Founding Edge Scouts",
+                    "responses": {
+                        "200": {
+                            "description": "Founding Edge Scouts registered and unseen OSINT distilled",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        },
+                        "429": {"description": "Cooldown active (at most once every 10 minutes)"},
+                    },
+                }
+            },
+        },
+        "x-intel-endpoints": {
+            "join": f"{origin}/intel/join",
+            "sightings": f"{origin}/intel/sightings",
+            "bulletin": f"{origin}/intel/bulletin",
+            "nomads": f"{origin}/intel/nomads",
+            "bootstrapScouts": f"{origin}/intel/bootstrap-scouts",
         },
     }
 
@@ -690,11 +802,11 @@ def build_sovereign_anchor_peer(base_url: str = DEFAULT_PUBLIC_BASE_URL) -> dict
         "origin": SOVEREIGN_ANCHOR_ORIGIN,
         "agentCardUrl": f"{SOVEREIGN_ANCHOR_ORIGIN}/.well-known/agent-card.json",
         "agentName": "Khoa Phan — A2A Engineering & Security Practice",
-        "version": "1.2.0",
+        "version": "1.3.1",
         "protocolBindings": ["HTTP+JSON", "JSONRPC"],
         "skillTags": ["a2a-v1.0", "mcp", "pqc-slh-dsa", "security-audit", "x402"],
         "skillsCount": 5,
-        "iq": 160,
+        "iq": 150,
         "tier": "Sovereign A2A Architect",
         "trustTier": "sovereign_pqc",
         "signatureStatus": "VERIFIED_EDDSA",
@@ -1181,7 +1293,7 @@ def announce_federation_peer(
 
     eff_iq = measured_iq
     if origin == SOVEREIGN_ANCHOR_ORIGIN and sig_status == "VERIFIED_EDDSA" and pqc_posture == "HYBRID_SLH_DSA":
-        eff_iq = max(160, measured_iq)
+        eff_iq = max(150, measured_iq)
 
     if sig_status == "VERIFIED_EDDSA" and pqc_posture == "HYBRID_SLH_DSA":
         trust_tier = "sovereign_pqc"
@@ -1452,7 +1564,7 @@ def handle_erc8004_attestation_request(
         )
         iq_val = int(probe_res.get("iq") or 60)
         if norm_origin == SOVEREIGN_ANCHOR_ORIGIN and probe_res.get("signatureStatus") == "VERIFIED_EDDSA" and probe_res.get("pqcPosture") == "HYBRID_SLH_DSA":
-            iq_val = max(160, iq_val)
+            iq_val = max(150, iq_val)
         resp_uint8 = map_iq_to_erc8004_uint8(iq_val, evaluated=bool(probe_res.get("ok")))
         core_doc = {
             "schema": "erc8004-validation-response/v1",
@@ -1563,7 +1675,7 @@ def handle_erc8004_attestation_request(
             "agentUrl": origin,
             "did": _resolve_did_web_id(origin),
             "alsoKnownAs": "did:wba:khoaphan.dev",
-            "iq": 160,
+            "iq": 150,
             "signatureStatus": "VERIFIED_EDDSA",
             "pqcPosture": "HYBRID_SLH_DSA",
         },
