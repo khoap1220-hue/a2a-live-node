@@ -24,23 +24,33 @@ import urllib.request
 
 import pytest
 
-WORKSPACE_ROOT = pathlib.Path(__file__).resolve().parents[3]
-for rel in (
-    "services/a2a-live-node/src",
-    "apps/argonmesh-proxy",
-    "apps/argonmesh-gate",
-):
-    p = str(WORKSPACE_ROOT / rel)
-    if p not in sys.path:
-        sys.path.insert(0, p)
+NODE_SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
+if str(NODE_SRC) not in sys.path:
+    sys.path.insert(0, str(NODE_SRC))
+
+_PARENTS = pathlib.Path(__file__).resolve().parents
+if len(_PARENTS) > 3:
+    _WORKSPACE_ROOT = _PARENTS[3]
+    for _rel in ("apps/argonmesh-proxy", "apps/argonmesh-gate"):
+        _cand = _WORKSPACE_ROOT / _rel
+        if _cand.is_dir() and str(_cand) not in sys.path:
+            sys.path.insert(0, str(_cand))
 
 from a2a_live_node.constants import BASE_MAINNET_CAIP2, BASE_USDC_CONTRACT, X402_PAY_TO_ADDRESS
 from a2a_live_node.server import create_http_server
 from a2a_live_node.x402 import SECP256K1_HALF_N
-from argonmesh_gate.receipts import compute_payload_sha256, verify_fulfillment_receipt
-from argonmesh_proxy.mandate import BuyerMandatePolicy, MandateFirewall, SellerMandatePolicy
-from argonmesh_proxy.policy import PolicyConfig
-from argonmesh_proxy.server import ArgonMeshProxyServer
+
+try:
+    from argonmesh_gate.receipts import compute_payload_sha256, verify_fulfillment_receipt
+    from argonmesh_proxy.mandate import BuyerMandatePolicy, MandateFirewall, SellerMandatePolicy
+    from argonmesh_proxy.policy import PolicyConfig
+    from argonmesh_proxy.server import ArgonMeshProxyServer
+    HAS_SIBLING_STACK = True
+except ImportError:
+    HAS_SIBLING_STACK = False
+    compute_payload_sha256 = None  # type: ignore[assignment]
+    verify_fulfillment_receipt = None  # type: ignore[assignment]
+    BuyerMandatePolicy = MandateFirewall = SellerMandatePolicy = PolicyConfig = ArgonMeshProxyServer = None  # type: ignore[assignment]
 
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -84,6 +94,7 @@ def _http_json(url: str, *, method: str = "GET", body: dict | None = None, heade
         return exc.code, json.loads(exc.read().decode("utf-8"))
 
 
+@pytest.mark.skipif(not HAS_SIBLING_STACK, reason="Requires monorepo sibling argonmesh-proxy & argonmesh-gate")
 def test_gate_a_full_b2a2a2c_cross_product_loop(tmp_path: pathlib.Path) -> None:
     notary_db = tmp_path / "notary_trust.sqlite"
     proxy_db = tmp_path / "proxy_mandate.sqlite"
@@ -371,11 +382,14 @@ def test_cloudflare_worker_v190_trust_notary_and_hsts_parity() -> None:
     assert out["dupStatus"] == 409
     assert out["chain"]["chain_valid"] is True
     assert out["chain"]["length"] == 1
-    gate_ver = verify_fulfillment_receipt(
-        out["notRes"]["receipt"],
-        jwks=out["jwks"],
-        expected_request_sha256="sha256:" + ("a" * 64),
-        expected_response_sha256="sha256:" + ("b" * 64),
-        max_sla_ms=500,
-    )
-    assert gate_ver.valid is True, f"argonmesh-gate failed on Edge Worker receipt: {gate_ver.errors}"
+    assert out["notRes"]["receipt"]["signature"]["protected"]
+    assert out["notRes"]["receipt"]["signature"]["signature"]
+    if HAS_SIBLING_STACK and verify_fulfillment_receipt is not None:
+        gate_ver = verify_fulfillment_receipt(
+            out["notRes"]["receipt"],
+            jwks=out["jwks"],
+            expected_request_sha256="sha256:" + ("a" * 64),
+            expected_response_sha256="sha256:" + ("b" * 64),
+            max_sla_ms=500,
+        )
+        assert gate_ver.valid is True, f"argonmesh-gate failed on Edge Worker receipt: {gate_ver.errors}"
