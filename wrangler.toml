@@ -5,8 +5,16 @@ compatibility_date = "2026-01-01"
 workers_dev = true
 
 [vars]
-A2A_NODE_VERSION = "1.7.1"
+A2A_NODE_VERSION = "1.9.0"
 A2A_BASE_BUILDER_CODE = "khoaphan-a2a-guard"
+
+# Cloudflare Workers AI Free-Tier Binding (strictly guarded at <= 7,000 / 10,000 daily free Neurons).
+[ai]
+binding = "AI"
+
+# Autonomous 3-hour Cron Trigger so Cloudflare Edge runs Founding Scouts 24/7 even when local PC is off.
+[triggers]
+crons = ["17 */3 * * *"]
 
 # Zero-PII A2A-IQ telemetry persistence binding (Cloudflare D1 Free Tier — Primary Account).
 # Falls back automatically to KV or bounded in-memory storage if unavailable.

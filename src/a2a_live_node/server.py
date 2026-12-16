@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .constants import DEFAULT_PUBLIC_BASE_URL, MAX_REQUEST_BODY_BYTES, NODE_NAME, NODE_VERSION
+from .nomad_intel import build_intel_endpoints_map
 from .protocol import A2ALiveNodeEngine
 
 CORS_HEADERS: dict[str, str] = {
@@ -225,10 +226,23 @@ def create_http_server(
                         "x402WellKnown": f"{origin}/.well-known/x402",
                         "openApiJson": f"{origin}/openapi.json",
                     },
+                    "intelEndpoints": build_intel_endpoints_map(origin),
                     "healthUrl": f"{origin}/health",
                 }
                 body = json.dumps(info, ensure_ascii=False, indent=2).encode("utf-8")
                 self._send_bytes(200, "application/json; charset=utf-8", body)
+                return
+
+            if path == "/intel/bulletin":
+                status, extra, body = node_engine.handle_intel_bulletin_http(headers=hdrs, base_url=origin)
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
+            if path == "/intel/nomads":
+                query_params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                limit = query_params.get("limit", [None])[0]
+                status, extra, body = node_engine.handle_intel_nomads_http(headers=hdrs, limit=limit)
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
                 return
 
             if path == "/signals/feed.json":
@@ -289,6 +303,20 @@ def create_http_server(
             if path == "/x402/bazaar":
                 status, extra, body = node_engine.handle_x402_bazaar_discovery(base_url=origin, headers=hdrs)
                 self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
+            if path == "/trust/score":
+                qs = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                domain = (qs.get("domain") or [""])[0]
+                status, payload = node_engine.trust_notary.get_trust_score(domain)
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(status, "application/json; charset=utf-8", body, {"Cache-Control": "no-store"})
+                return
+
+            if path == "/notary/chain":
+                payload = node_engine.trust_notary.verify_chain_integrity()
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(200, "application/json; charset=utf-8", body, {"Cache-Control": "no-store"})
                 return
 
             if path == "/x402/audit":
@@ -365,6 +393,17 @@ def create_http_server(
                 self._send_bytes(status, "application/json; charset=utf-8", body, extra)
                 return
 
+            if path == "/notary/receipt":
+                try:
+                    req_doc = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                except Exception:
+                    self._send_bytes(400, "application/json; charset=utf-8", b'{"error":"INVALID_JSON"}')
+                    return
+                status, payload = node_engine.trust_notary.notarize_receipt(req_doc)
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(status, "application/json; charset=utf-8", body, {"Cache-Control": "no-store"})
+                return
+
             if path == "/iq/agents/register":
                 status, extra, body = node_engine.handle_iq_agent_register(raw_body, headers=hdrs, base_url=origin)
                 self._send_bytes(status, "application/json; charset=utf-8", body, extra)
@@ -399,6 +438,33 @@ def create_http_server(
                     raw_body,
                     headers=hdrs,
                     base_url=origin,
+                )
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
+            if path == "/intel/join":
+                status, extra, body = node_engine.handle_intel_join_http(
+                    raw_body,
+                    headers=hdrs,
+                    base_url=origin,
+                )
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
+            if path == "/intel/sightings":
+                status, extra, body = node_engine.handle_intel_sightings_http(
+                    raw_body,
+                    headers=hdrs,
+                    disable_live_url_probe=(os.environ.get("A2A_DISABLE_LIVE_URL_PROBE") == "1"),
+                )
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
+            if path == "/intel/bootstrap-scouts":
+                status, extra, body = node_engine.handle_intel_bootstrap_scouts_http(
+                    disable_live_fetch=(os.environ.get("A2A_DISABLE_LIVE_URL_PROBE") == "1"),
+                    trigger="bootstrap_http",
+                    enforce_cooldown=True,
                 )
                 self._send_bytes(status, "application/json; charset=utf-8", body, extra)
                 return

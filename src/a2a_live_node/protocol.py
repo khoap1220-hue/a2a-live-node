@@ -28,6 +28,13 @@ from .constants import (
     NODE_NAME,
     NODE_VERSION,
     PINNED_CARD_SIGNATURES,
+    UNIFIED_CARD_DESCRIPTION,
+    UNIFIED_CARD_EXTENSIONS,
+    UNIFIED_CARD_NAME,
+    UNIFIED_CARD_PROVIDER_ORG,
+    UNIFIED_CARD_SECURITY_SCHEMES,
+    UNIFIED_CARD_VERSION,
+    UNIFIED_V1_CARD_SKILLS,
     PROTOCOL_VERSION_V03,
     PROTOCOL_VERSION_V1,
     PROVIDER_ORGANIZATION,
@@ -68,7 +75,18 @@ from .iq_engine import (
     validate_ssrf_public_https_url,
 )
 from .jcs_jws import StrictJsonError, b64url_encode, ed25519_sign, jcs_canonicalize, sign_agent_card, strict_json_loads
+from .nomad_intel import (
+    NomadIntelStore,
+    WorkersAiRunnerFn,
+    build_intel_endpoints_map,
+    handle_intel_bulletin_get,
+    handle_intel_join,
+    handle_intel_nomads_get,
+    handle_intel_sighting_post,
+    run_founding_scouts_sweep,
+)
 from .skills import dispatch_skill_execution
+from .trust import BehavioralTrustNotary
 from .x402 import (
     ReplayNonceWAL,
     build_x402_bazaar_catalog,
@@ -148,6 +166,45 @@ def build_jsonrpc_error_obj(
             "message": message,
             "data": [data_entry],
         },
+    }
+
+
+_HTTP_TO_A2A_GRPC_STATUS: dict[int, str] = {
+    400: "INVALID_ARGUMENT",
+    401: "UNAUTHENTICATED",
+    403: "PERMISSION_DENIED",
+    404: "NOT_FOUND",
+    409: "FAILED_PRECONDITION",
+    413: "INVALID_ARGUMENT",
+    415: "INVALID_ARGUMENT",
+    429: "RESOURCE_EXHAUSTED",
+    500: "INTERNAL",
+    501: "UNIMPLEMENTED",
+    503: "UNAVAILABLE",
+}
+
+
+def _a2a_http_json_error_payload(
+    http_status: int,
+    message: str,
+    *,
+    reason: str = "INTERNAL_ERROR",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": reason or "INTERNAL_ERROR",
+        "domain": "a2a-protocol.org",
+    }
+    if metadata:
+        info["metadata"] = {str(k): str(v) for k, v in metadata.items()}
+    return {
+        "error": {
+            "code": int(http_status),
+            "status": _HTTP_TO_A2A_GRPC_STATUS.get(int(http_status), "UNKNOWN"),
+            "message": message,
+            "details": [info],
+        }
     }
 
 
@@ -405,56 +462,40 @@ def build_v1_agent_card(
     signing_seed32: bytes | None = None,
     signing_kid: str = LIVE_NODE_SIGNING_KID,
 ) -> dict[str, Any]:
-    """Construct A2A v1.0.1 AgentCard (`/.well-known/agent-card.json`)."""
+    """Construct unified Dual-Hybrid A2A v1.0.1 AgentCard (`/.well-known/agent-card.json`)."""
     origin = base_url.rstrip("/")
     card: dict[str, Any] = {
-        "name": NODE_NAME,
-        "description": NODE_DESCRIPTION,
-        "version": NODE_VERSION,
+        "capabilities": {
+            "extendedAgentCard": False,
+            "extensions": copy.deepcopy(UNIFIED_CARD_EXTENSIONS),
+            "pushNotifications": False,
+            "streaming": True,
+        },
+        "defaultInputModes": ["application/json", "text/plain"],
+        "defaultOutputModes": ["application/json", "text/markdown"],
+        "description": UNIFIED_CARD_DESCRIPTION,
         "documentationUrl": DOCUMENTATION_URL,
         "iconUrl": ICON_URL,
+        "name": UNIFIED_CARD_NAME,
         "provider": {
-            "organization": PROVIDER_ORGANIZATION,
+            "organization": UNIFIED_CARD_PROVIDER_ORG,
             "url": f"{origin}/",
         },
+        "securitySchemes": copy.deepcopy(UNIFIED_CARD_SECURITY_SCHEMES),
+        "skills": copy.deepcopy(UNIFIED_V1_CARD_SKILLS),
         "supportedInterfaces": [
             {
-                "url": f"{origin}/a2a",
-                "protocolBinding": "JSONRPC",
-                "protocolVersion": PROTOCOL_VERSION_V1,
-            },
-            {
-                "url": origin,
                 "protocolBinding": "HTTP+JSON",
                 "protocolVersion": PROTOCOL_VERSION_V1,
+                "url": origin,
+            },
+            {
+                "protocolBinding": "JSONRPC",
+                "protocolVersion": PROTOCOL_VERSION_V1,
+                "url": f"{origin}/a2a",
             },
         ],
-        "capabilities": {
-            "streaming": True,
-            "pushNotifications": False,
-            "extendedAgentCard": False,
-        },
-        "securitySchemes": {
-            "x402Bearer": {
-                "httpAuthSecurityScheme": {
-                    "description": "x402 v2 Base Mainnet USDC EIP-3009 payment receipt for /x402/audit; public A2A v1.0.1 conformance RPCs on /a2a allow unauthenticated smoke probes.",
-                    "scheme": "Bearer",
-                    "bearerFormat": "x402-EIP3009",
-                }
-            }
-        },
-        "securityRequirements": [
-            {
-                "schemes": {
-                    "x402Bearer": {
-                        "list": ["a2a:conformance.public"],
-                    }
-                }
-            }
-        ],
-        "defaultInputModes": ["text/plain", "application/json"],
-        "defaultOutputModes": ["text/markdown", "application/json"],
-        "skills": copy.deepcopy(AGENT_SKILLS),
+        "version": NODE_VERSION if signing_seed32 is not None else UNIFIED_CARD_VERSION,
     }
 
     if signing_seed32 is not None:
@@ -513,6 +554,7 @@ class A2ALiveNodeEngine:
             eff_telemetry_path = env_tpath or None
         self.telemetry_store = IQTelemetryStore(sqlite_path=eff_telemetry_path)
         self.federation_store = FederationPeerStore(sqlite_path=eff_telemetry_path)
+        self.nomad_intel_store = NomadIntelStore(sqlite_path=eff_telemetry_path)
         self._signing_seed32 = signing_seed32
 
         eff_iq_seed = iq_signing_seed32 or signing_seed32
@@ -525,6 +567,11 @@ class A2ALiveNodeEngine:
             if len(raw_hex) == 64:
                 eff_iq_seed = bytes.fromhex(raw_hex)
         self._iq_keys = build_iq_runtime_keys(eff_iq_seed)
+        self.trust_notary = BehavioralTrustNotary(
+            signing_seed32=self._iq_keys.seed32,
+            signing_kid=self._iq_keys.kid,
+            sqlite_path=eff_telemetry_path,
+        )
 
     def resolve_tenant(self, params_tenant: Any, headers: dict[str, str]) -> str:
         if isinstance(params_tenant, str) and params_tenant.strip():
@@ -617,6 +664,7 @@ class A2ALiveNodeEngine:
                 "x402WellKnown": f"{origin}/.well-known/x402",
                 "openApiJson": f"{origin}/openapi.json",
             },
+            "intelEndpoints": build_intel_endpoints_map(origin),
             "x402": {
                 "endpoint": f"{origin}/x402/audit",
                 "signalsVerifyEndpoint": f"{origin}/x402/signals/verify",
@@ -912,15 +960,51 @@ class A2ALiveNodeEngine:
                     task_v1 = self.task_store.get(tenant, tail.strip())
                     return 200, "application/a2a+json; charset=utf-8", {}, _dump_json_bytes(task_v1)
 
-            return 404, "application/json; charset=utf-8", {}, _dump_json_bytes({"error": f"Not found: {method} {path}"})
+            return (
+                404,
+                "application/a2a+json; charset=utf-8",
+                {},
+                _dump_json_bytes(
+                    _a2a_http_json_error_payload(
+                        404,
+                        f"Not found: {method} {path}",
+                        reason="UNSUPPORTED_OPERATION",
+                    )
+                ),
+            )
         except StrictJsonError as exc:
-            return 400, "application/json; charset=utf-8", {}, _dump_json_bytes({"error": str(exc), "code": exc.code})
+            reason = "S4_REJECT_005" if exc.code == "S4-REJECT-005" else "JSON_PARSE_ERROR"
+            return (
+                400,
+                "application/a2a+json; charset=utf-8",
+                {},
+                _dump_json_bytes(
+                    _a2a_http_json_error_payload(
+                        400,
+                        str(exc),
+                        reason=reason,
+                        metadata={"code": exc.code},
+                    )
+                ),
+            )
         except A2ARpcError as exc:
+            meta = dict(exc.metadata) if isinstance(exc.metadata, dict) else None
+            if meta is None and path.startswith("/tasks/"):
+                raw_tid = path[len("/tasks/") :].split(":", 1)[0].strip()
+                if raw_tid and "/" not in raw_tid:
+                    meta = {"taskId": raw_tid}
             return (
                 exc.http_status,
-                "application/json; charset=utf-8",
+                "application/a2a+json; charset=utf-8",
                 {},
-                _dump_json_bytes({"error": {"code": exc.code, "message": exc.message, "reason": exc.reason}}),
+                _dump_json_bytes(
+                    _a2a_http_json_error_payload(
+                        exc.http_status,
+                        exc.message,
+                        reason=exc.reason or "INTERNAL_ERROR",
+                        metadata=meta,
+                    )
+                ),
             )
 
     def handle_x402_http(
@@ -1498,6 +1582,99 @@ class A2ALiveNodeEngine:
         self.record_request_geo(headers, route_group="iq_arena")
         payload = self.telemetry_store.build_leaderboard(mode_filter=mode_filter, limit=eff_limit)
         return 200, {"Cache-Control": "no-store"}, _dump_json_bytes(payload)
+
+    def handle_intel_join_http(
+        self,
+        raw_body: bytes,
+        *,
+        headers: dict[str, str] | None = None,
+        base_url: str | None = None,
+        now_unix: int | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        eff_base = (base_url or self.public_base_url).rstrip("/")
+        status, extra, doc = handle_intel_join(
+            raw_body,
+            headers=headers,
+            base_url=eff_base,
+            iq_keys=self._iq_keys,
+            store=self.nomad_intel_store,
+            now_unix=now_unix,
+        )
+        return status, extra, _dump_json_bytes(doc)
+
+    def handle_intel_sightings_http(
+        self,
+        raw_body: bytes,
+        *,
+        headers: dict[str, str] | None = None,
+        ai_runner: WorkersAiRunnerFn | None = None,
+        http_transport: HttpTransportFn | None = None,
+        disable_live_url_probe: bool = False,
+        now_unix: int | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        status, extra, doc = handle_intel_sighting_post(
+            raw_body,
+            headers=headers,
+            iq_keys=self._iq_keys,
+            store=self.nomad_intel_store,
+            ai_runner=ai_runner,
+            http_transport=http_transport,
+            disable_live_url_probe=disable_live_url_probe,
+            now_unix=now_unix,
+        )
+        return status, extra, _dump_json_bytes(doc)
+
+    def handle_intel_bulletin_http(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        base_url: str | None = None,
+        signal_read_token: str | None = None,
+        now_unix: int | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        eff_base = (base_url or self.public_base_url).rstrip("/")
+        return handle_intel_bulletin_get(
+            headers=headers,
+            base_url=eff_base,
+            store=self.nomad_intel_store,
+            signal_read_token=signal_read_token,
+            now_unix=now_unix,
+        )
+
+    def handle_intel_nomads_http(
+        self,
+        *,
+        headers: dict[str, str] | None = None,
+        limit: str | int | None = None,
+        now_unix: int | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        return handle_intel_nomads_get(
+            headers=headers,
+            store=self.nomad_intel_store,
+            limit=limit,
+            now_unix=now_unix,
+        )
+
+    def handle_intel_bootstrap_scouts_http(
+        self,
+        *,
+        ai_runner: WorkersAiRunnerFn | None = None,
+        http_transport: HttpTransportFn | None = None,
+        disable_live_fetch: bool = False,
+        trigger: str = "bootstrap_http",
+        enforce_cooldown: bool = True,
+        now_unix: int | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        status, extra, doc = run_founding_scouts_sweep(
+            store=self.nomad_intel_store,
+            ai_runner=ai_runner,
+            http_transport=http_transport,
+            disable_live_fetch=disable_live_fetch,
+            trigger=trigger,
+            enforce_cooldown=enforce_cooldown,
+            now_unix=now_unix,
+        )
+        return status, extra, _dump_json_bytes(doc)
 
     @staticmethod
     def _extract_task_id(params: dict[str, Any]) -> str:

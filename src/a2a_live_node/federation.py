@@ -141,6 +141,7 @@ def build_x402_well_known(base_url: str = DEFAULT_PUBLIC_BASE_URL) -> dict[str, 
         "resources": [
             f"{origin}/x402/audit",
             f"{origin}/x402/signals/verify",
+            f"{origin}/x402/testnet/audit",
         ],
     }
 

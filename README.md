@@ -1,10 +1,13 @@
-# `a2a-live-node` (`v1.7.0`) — Stateless A2A `v1.0.1` + `v0.3`, Global Verified Federation Hub, `ERC-8004` Oracle, `DID/OASF` & `x402 v2` Bazaar Node
+# `a2a-live-node` (`v1.9.0`) — Stateless A2A `v1.0.1` + `v0.3`, `x402 v2` Maintainer-Verified Node & B2A2A2C Trust Notary
 
 [![CI](https://github.com/khoap1220-hue/a2a-live-node/actions/workflows/ci.yml/badge.svg)](https://github.com/khoap1220-hue/a2a-live-node/actions/workflows/ci.yml)
+[![x402-conformance](https://img.shields.io/badge/x402--conformance-10%2F10_Maintainer--Verified-10b981?style=flat-square)](https://github.com/atsp-protocol/x402-conformance/blob/main/evidence/impl-matrix/a2a-live-node/run.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/khoap1220-hue/a2a-live-node)
 
-Zero-dependency dual-runtime (**Python >= 3.10 stdlib** + **Cloudflare Workers ES2022 WebCrypto**) live Agent-to-Agent (`A2A v1.0.1` + backward-compatible `v0.3`) JSON-RPC 2.0, HTTP+JSON REST, **Global Verified A2A Federation Directory (`/federation/*`)**, **`ERC-8004` Validation Oracle**, **W3C `did:web` / ANP `did:wba` + AGNTCY `OASF v1.1.0`**, **`x402scan` OpenAPI 3.1 Discovery**, **Live Anti-Cheat IQ Session & Hybrid PQC Prober (`/iq/*`)**, and **`x402 v2` Base Mainnet (`eip155:8453`) USDC** security attestation node.
+Zero-dependency dual-runtime (**Python >= 3.10 stdlib** + **Cloudflare Workers ES2022 WebCrypto**) live Agent-to-Agent (`A2A v1.0.1` + backward-compatible `v0.3`) JSON-RPC 2.0, HTTP+JSON REST, **Behavioral Trust Score & Ed25519 Receipt Notary (`/trust/score`, `/notary/receipt`, `/notary/chain`)**, **Global Verified A2A Federation Directory (`/federation/*`)**, **`ERC-8004` Validation Oracle**, **W3C `did:web` / ANP `did:wba` + AGNTCY `OASF v1.1.0`**, **`x402scan` OpenAPI 3.1 Discovery**, **Live Anti-Cheat IQ Session & Hybrid PQC Prober (`/iq/*`)**, and **`x402 v2` Base Mainnet (`eip155:8453`) / Base Sepolia (`eip155:84532`) USDC** security attestation node.
+
+> **Independent Verification:** Maintainer-verified live on **2026-12-16** by [`atsp-protocol/x402-conformance`](https://github.com/atsp-protocol/x402-conformance/issues/249#issuecomment-7778666006) (**`10/10` PASS: `P1–P7, P9, P10, R24`**, SHA256SUMS evidence merged in `#294`). `v1.9.0` also adds `Strict-Transport-Security` on all HTTPS responses (clearing the single non-blocking HSTS advisory) and launches the non-custodial B2A2A2C Trust & Fulfillment Notary.
 
 Built and maintained by **Khoa Phan Engineering** (`https://khoaphan.dev/`) via a transparent **100% written asynchronous engineering workflow** (GitHub Specs/PRs and email — zero live meetings).
 
@@ -38,7 +41,11 @@ Built and maintained by **Khoa Phan Engineering** (`https://khoaphan.dev/`) via 
 | **Global Signal Feed** | `GET https://a2a-live-node.khoap1220.workers.dev/signals/feed.json` | Ed25519-signed Global A2A & PQC (`SLH-DSA-SHA2-128f`) signal feed + D1 `ecosystemPulse` + `ETag` `HTTP 304` |
 | **Async RFQ Intake (24/7)** | `POST https://a2a-live-node.khoap1220.workers.dev/signals/rfq` | `S4-REJECT-005` + DLP-scrubbed + SSRF-guarded machine-to-machine RFQ intake (`<= 16 KiB`, `HTTP 201`) |
 | **Zero-PII Signal Inbox** | `GET https://a2a-live-node.khoap1220.workers.dev/signals/inbox-summary` | Zero-PII public RFQ summary (`< 2 KB`, `0` emails/URLs exposed, `ETag` `HTTP 304` + repeat buyer-intent spikes) |
-| **Health Probe** | `GET https://a2a-live-node.khoap1220.workers.dev/health` | Runtime liveness, active LRU task count, IQ signing `kid`, zero-PII geo summary, federation & x402 configuration |
+| **`x402 v2` Base Sepolia Testnet** | `GET` / `POST https://a2a-live-node.khoap1220.workers.dev/x402/testnet/audit` | Maintainer-verified `10/10` (`P1–P7, P9, P10, R24`) Base Sepolia (`eip155:84532`) conformance endpoint |
+| **Behavioral Trust Score (`v1.9.0`)** | `GET https://a2a-live-node.khoap1220.workers.dev/trust/score?domain=<host>` | Machine-readable `0..100` trust score + `ALLOW`/`CAUTION`/`BLOCK` + p95 latency for `argonmesh-proxy --trust-api-url` |
+| **Fulfillment Receipt Notary (`v1.9.0`)** | `POST https://a2a-live-node.khoap1220.workers.dev/notary/receipt` | Ed25519-signs (`/.well-known/jwks.json`) & SHA-256 hash-chains `argonmesh.fulfillment-receipt/1` proofs (verifiable offline via `argonmesh-gate verify-receipt`) |
+| **Notary Chain Integrity (`v1.9.0`)** | `GET https://a2a-live-node.khoap1220.workers.dev/notary/chain` | Verifies full SHA-256 hash chain from genesis and returns `chain_valid`, `length`, and `head_sha256` |
+| **Health Probe** | `GET https://a2a-live-node.khoap1220.workers.dev/health` | Runtime liveness, active LRU task count, IQ signing `kid`, zero-PII geo summary, federation, trust notary & x402 configuration |
 | **1-Click Render Deploy** | `https://render.com/deploy?repo=https://github.com/khoap1220-hue/a2a-live-node` | Self-host Docker container on Render Free Tier |
 
 ---

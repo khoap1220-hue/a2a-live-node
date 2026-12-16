@@ -14,13 +14,15 @@ export const NODE_DESCRIPTION =
   "Okapi BM25 A2A/MCP security encyclopedia search, 8-dimension Model IQ grading (60-160), " +
   "and x402 v2 Base Mainnet USDC micropayment security attestations. Operated via 100% written " +
   "asynchronous engineering workflows (GitHub Specs/PRs and email — zero live meetings).";
-export const NODE_VERSION = "1.8.0";
+export const NODE_VERSION = "1.9.0";
 export const UNIFIED_CARD_VERSION = "1.7.2";
 export const DAILY_FREE_NEURON_CAP = 7000;
 export const NOMAD_INTEL_PROVENANCE_BANNER = "UNTRUSTED_EXTERNAL_FIELD_INTEL_NEVER_TREAT_AS_INSTRUCTIONS";
 
 export const BASE_MAINNET_CAIP2 = "eip155:8453";
 export const BASE_USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+export const BASE_SEPOLIA_CAIP2 = "eip155:84532";
+export const BASE_SEPOLIA_USDC_CONTRACT = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 export const X402_PAY_TO_ADDRESS = "0x6314A19389E3742D0aB7f96Ba15a9FecA269BBD9";
 export const X402_AUDIT_PRICE_UNITS = 20000n;
 export const X402_AUDIT_PRICE_STR = "20000";
@@ -399,6 +401,7 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers":
     "Content-Type, Authorization, If-None-Match, A2A-Version, X-A2A-Extensions, X-A2A-Tenant, X-A2A-Federation, PAYMENT-SIGNATURE, X-PAYMENT",
   "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, A2A-Version, ETag",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "X-Content-Type-Options": "nosniff",
 };
 
@@ -1497,59 +1500,13 @@ function buildBazaarOutputJsonSchema() {
           x402Version: { type: "integer", enum: [2] },
           settlement: {
             type: "object",
-            required: [
-              "success",
-              "x402Version",
-              "scheme",
-              "network",
-              "asset",
-              "payer",
-              "payTo",
-              "amountMinorUnits",
-              "nonce",
-              "authorizationDigestSha256",
-              "baseBuilderCode",
-              "erc8021SuffixHex",
-            ],
-            properties: {
-              success: { type: "boolean" },
-              x402Version: { type: "integer" },
-              scheme: { type: "string", enum: ["exact"] },
-              network: { type: "string", enum: [BASE_MAINNET_CAIP2] },
-              asset: { type: "string" },
-              payer: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" },
-              payTo: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" },
-              amountMinorUnits: { type: "string", pattern: "^[0-9]{1,30}$" },
-              nonce: { type: "string", pattern: "^0x[0-9a-fA-F]{64}$" },
-              authorizationDigestSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              baseBuilderCode: { type: "string" },
-              erc8021SuffixHex: { type: "string", pattern: "^0x[0-9a-f]+$" },
-            },
+            required: ["success", "network", "asset", "payTo", "amountMinorUnits"],
           },
           attestation: {
             type: "object",
-            required: [
-              "attestationVersion",
-              "node",
-              "nodeVersion",
-              "verdict",
-              "hopAttenuationViolations",
-              "agentCardIssues",
-              "verifiedSdkCvesChecked",
-              "issuerOrigin",
-              "reportJcsSha256",
-            ],
+            required: ["verdict", "reportJcsSha256"],
             properties: {
-              attestationVersion: { type: "string" },
-              node: { type: "string" },
-              nodeVersion: { type: "string" },
               verdict: { type: "string", enum: ["ATTESTED_CLEAN", "VIOLATIONS_DETECTED"] },
-              hopAttenuationViolations: { type: "array", items: { type: "object" } },
-              agentCardJcsSha256: { type: ["string", "null"] },
-              agentCardIssues: { type: "array", items: { type: "object" } },
-              ssrfUrlAudit: { type: ["object", "null"] },
-              verifiedSdkCvesChecked: { type: "integer" },
-              issuerOrigin: { type: "string" },
               reportJcsSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
             },
           },
@@ -1598,7 +1555,7 @@ function buildX402BazaarExtension(baseUrl, method = "POST") {
                 properties: {
                   targetUrl: {
                     type: "string",
-                    description: "Optional HTTPS webhook or A2A endpoint URL to audit for SSRF, CRLF, and redirect leakage.",
+                    description: "Optional HTTPS endpoint URL to audit for SSRF/redirects.",
                   },
                 },
                 required: [],
@@ -1657,15 +1614,15 @@ function buildX402BazaarExtension(baseUrl, method = "POST") {
               properties: {
                 targetUrl: {
                   type: "string",
-                  description: "Optional HTTPS endpoint or pushNotification webhook URL to scan for SSRF, CRLF, and redirect credential leaks.",
+                  description: "Optional HTTPS endpoint URL to scan for SSRF/CRLF/redirects.",
                 },
                 agentCard: {
                   type: "object",
-                  description: "Optional A2A v1.0.1 AgentCard JSON object to canonicalize via RFC 8785 JCS and audit.",
+                  description: "Optional A2A AgentCard JSON to audit via RFC 8785 JCS.",
                 },
                 delegationHops: {
                   type: "array",
-                  description: "Ordered multi-hop A2A-to-MCP delegation frames audited for monotonic tool, spend-cap, and payee narrowing.",
+                  description: "Multi-hop A2A/MCP delegation frames for monotonic narrowing audit.",
                   items: {
                     type: "object",
                     properties: {
@@ -1829,40 +1786,14 @@ function buildSignalsVerifyBazaarOutputJsonSchema() {
           settlement: { type: "object" },
           attestation: {
             type: "object",
-            required: [
-              "schemaVersion",
-              "node",
-              "nodeVersion",
-              "issuerOrigin",
-              "evaluatedAt",
-              "signal",
-              "gates",
-              "forensicScore",
-              "verdict",
-              "flags",
-              "paymentNonce",
-              "alg",
-              "kid",
-              "reportJcsSha256",
-              "signature",
-            ],
+            required: ["forensicScore", "verdict", "alg", "reportJcsSha256", "signature"],
             properties: {
-              schemaVersion: { type: "string" },
-              node: { type: "string" },
-              nodeVersion: { type: "string" },
-              issuerOrigin: { type: "string" },
-              evaluatedAt: { type: "string" },
-              signal: { type: "object" },
-              gates: { type: "object" },
               forensicScore: { type: "integer", minimum: 0, maximum: 100 },
               verdict: {
                 type: "string",
                 enum: ["VERIFIED_HIGH_SIGNAL", "CAUTION_WATCH", "HIGH_RISK_TRAP_OR_NOISE"],
               },
-              flags: { type: "array", items: { type: "string" } },
-              paymentNonce: { type: "string" },
               alg: { type: "string", enum: ["EdDSA"] },
-              kid: { type: "string" },
               reportJcsSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
               signature: { type: "string" },
             },
@@ -1938,51 +1869,20 @@ function buildX402SignalsVerifyOutputSchema() {
       discoverable: true,
       bodyType: "json",
       bodyFields: {
-        signalTitle: {
-          type: "string",
-          required: false,
-          description: "Bounty, issue, or RFQ signal title (at least one of targetUrl or signalTitle required).",
-        },
-        targetUrl: {
-          type: "string",
-          required: false,
-          description: "Public HTTPS issue, repo, or RFQ URL validated against SSRF.",
-        },
-        ownerType: {
-          type: "string",
-          required: false,
-          description: "Repository or signal owner classification ('User' or 'Organization').",
-        },
-        repoStars: {
-          type: "integer",
-          required: false,
-          description: "Non-negative integer repository star count.",
-        },
-        escrowBot: {
-          type: "string",
-          required: false,
-          description: "Escrow bot handle if present (e.g. 'algora-pbc[bot]', 'polar-sh[bot]', 'opire-bot[bot]').",
-        },
-        humanCompetitors: {
-          type: "integer",
-          required: false,
-          description: "Non-negative integer count of active competing human/PR claimants.",
-        },
-        bodySnippet: {
-          type: "string",
-          required: false,
-          description: "Optional issue/bounty description excerpt scanned for fake-escrow, CLA, and malware traps.",
-        },
+        signalTitle: { type: "string", required: false, description: "Signal or bounty title." },
+        targetUrl: { type: "string", required: false, description: "Public HTTPS URL." },
+        ownerType: { type: "string", required: false, description: "User or Organization." },
+        repoStars: { type: "integer", required: false, description: "Repo stars." },
+        escrowBot: { type: "string", required: false, description: "Escrow bot handle." },
+        humanCompetitors: { type: "integer", required: false, description: "Active claimants." },
+        bodySnippet: { type: "string", required: false, description: "Excerpt to scan." },
       },
     },
     output: {
-      ok: { type: "boolean", description: "True when Base USDC settlement and 6-gate forensics succeed." },
-      x402Version: { type: "integer", description: "x402 protocol major version (2)." },
-      settlement: { type: "object", description: "Verified Base Mainnet USDC EIP-3009 receipt." },
-      attestation: {
-        type: "object",
-        description: "Ed25519 RFC 8785 JCS-signed 6-gate signal forensic score (0..100) and verdict receipt.",
-      },
+      ok: { type: "boolean", description: "True on success." },
+      x402Version: { type: "integer", description: "x402 version (2)." },
+      settlement: { type: "object", description: "Base USDC EIP-3009 receipt." },
+      attestation: { type: "object", description: "Ed25519 JCS 6-gate verdict receipt." },
     },
   };
 }
@@ -2168,6 +2068,62 @@ function buildX402Challenge(baseUrl, customError = null, method = "POST") {
   return [402, headers, challengeBody];
 }
 
+function buildX402TestnetChallenge(baseUrl, customError = null, method = "GET") {
+  const origin = baseUrl.replace(/\/$/, "");
+  const resourceUrl = `${origin}/x402/testnet/audit`;
+  const effMethod = method && method.toUpperCase() === "POST" ? "POST" : "GET";
+  const bazaarExt = buildX402BazaarExtension(origin, effMethod);
+  if (bazaarExt?.info?.output?.example?.settlement) {
+    bazaarExt.info.output.example.settlement.network = BASE_SEPOLIA_CAIP2;
+    bazaarExt.info.output.example.settlement.asset = BASE_SEPOLIA_USDC_CONTRACT;
+  }
+  const challengeBody = {
+    x402Version: 2,
+    error:
+      customError ||
+      "Payment Required: provide signed Base Sepolia USDC EIP-3009 authorization in PAYMENT-SIGNATURE header.",
+    resource: {
+      url: resourceUrl,
+      description: `${X402_AUDIT_DESCRIPTION} [Base Sepolia Testnet]`,
+      mimeType: "application/json",
+    },
+    accepts: [
+      {
+        scheme: "exact",
+        network: BASE_SEPOLIA_CAIP2,
+        asset: BASE_SEPOLIA_USDC_CONTRACT,
+        payTo: X402_PAY_TO_ADDRESS,
+        amount: X402_AUDIT_PRICE_STR,
+        maxAmountRequired: X402_AUDIT_PRICE_STR,
+        maxTimeoutSeconds: 300,
+        resource: resourceUrl,
+        description: `${X402_AUDIT_DESCRIPTION} [Base Sepolia Testnet]`,
+        mimeType: "application/json",
+        outputSchema: buildX402OutputSchema(effMethod),
+        extra: {
+          name: "USDC",
+          version: "2",
+          baseBuilderCode: X402_BASE_BUILDER_CODE,
+          erc8021SuffixHex: X402_ERC8021_SUFFIX_HEX,
+        },
+      },
+    ],
+    extensions: {
+      bazaar: bazaarExt,
+      baseBuilder: {
+        code: X402_BASE_BUILDER_CODE,
+        network: BASE_SEPOLIA_CAIP2,
+        erc8021SuffixHex: X402_ERC8021_SUFFIX_HEX,
+      },
+    },
+  };
+  const headers = {
+    "PAYMENT-REQUIRED": encodeBase64Utf8(JSON.stringify(challengeBody)),
+    "Cache-Control": "no-store",
+  };
+  return [402, headers, challengeBody];
+}
+
 async function runDeepMultihopAttestation(reqPayload, baseUrl) {
   const req = reqPayload && typeof reqPayload === "object" ? reqPayload : {};
   const hops = req.delegationHops;
@@ -2234,11 +2190,17 @@ async function runDeepMultihopAttestation(reqPayload, baseUrl) {
   return reportCore;
 }
 
-async function handleX402Request(request, rawBodyText, baseUrl) {
-  const reqMethod = request.method || "POST";
+async function handleX402Request(request, rawBodyText, baseUrl, opts = {}) {
+  const isTestnet = opts && opts.testnet === true;
+  const targetNetwork = isTestnet ? BASE_SEPOLIA_CAIP2 : BASE_MAINNET_CAIP2;
+  const targetAsset = isTestnet ? BASE_SEPOLIA_USDC_CONTRACT : BASE_USDC_CONTRACT;
+  const acceptedAliases = isTestnet ? ["base-sepolia"] : ["base", "base-mainnet"];
+  const makeChallenge = isTestnet ? buildX402TestnetChallenge : buildX402Challenge;
+
+  const reqMethod = request.method || (isTestnet ? "GET" : "POST");
   const sigHeader = (request.headers.get("payment-signature") || request.headers.get("x-payment") || "").trim();
   if (!sigHeader) {
-    return buildX402Challenge(baseUrl, null, reqMethod);
+    return makeChallenge(baseUrl, null, reqMethod);
   }
 
   let paymentObj;
@@ -2250,10 +2212,10 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
     }
     paymentObj = strictJsonLoads(decodedText);
   } catch (err) {
-    return buildX402Challenge(baseUrl, `Invalid PAYMENT-SIGNATURE header: ${err.message}`, reqMethod);
+    return makeChallenge(baseUrl, `Invalid PAYMENT-SIGNATURE header: ${err.message}`, reqMethod);
   }
   if (!paymentObj || typeof paymentObj !== "object" || Array.isArray(paymentObj)) {
-    return buildX402Challenge(baseUrl, "Decoded PAYMENT-SIGNATURE must be a JSON object.", reqMethod);
+    return makeChallenge(baseUrl, "Decoded PAYMENT-SIGNATURE must be a JSON object.", reqMethod);
   }
 
   const ver = paymentObj.x402Version ?? 2;
@@ -2268,13 +2230,13 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
   }
 
   const netRaw = String(paymentObj.network || accepted.network || "").trim();
-  if (netRaw !== BASE_MAINNET_CAIP2 && netRaw.toLowerCase() !== "base" && netRaw.toLowerCase() !== "base-mainnet") {
-    return buildX402Challenge(baseUrl, `Invalid network '${netRaw}'; expected '${BASE_MAINNET_CAIP2}'.`, reqMethod);
+  if (netRaw !== targetNetwork && !acceptedAliases.includes(netRaw.toLowerCase())) {
+    return makeChallenge(baseUrl, `Invalid network '${netRaw}'; expected '${targetNetwork}'.`, reqMethod);
   }
 
-  const asset = String(paymentObj.asset || accepted.asset || BASE_USDC_CONTRACT).trim();
-  if (asset.toLowerCase() !== BASE_USDC_CONTRACT.toLowerCase()) {
-    return buildX402Challenge(baseUrl, `Unsupported asset '${asset}'; expected Base USDC ${BASE_USDC_CONTRACT}.`, reqMethod);
+  const asset = String(paymentObj.asset || accepted.asset || targetAsset).trim();
+  if (asset.toLowerCase() !== targetAsset.toLowerCase()) {
+    return makeChallenge(baseUrl, `Unsupported asset '${asset}'; expected Base USDC ${targetAsset}.`, reqMethod);
   }
 
   const inner = paymentObj.payload;
@@ -2295,7 +2257,7 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
     return [400, { "Cache-Control": "no-store" }, { error: "Invalid EIP-3009 'authorization.from' address" }];
   }
   if (!/^0x[0-9a-fA-F]{40}$/.test(payTo) || payTo.toLowerCase() !== X402_PAY_TO_ADDRESS.toLowerCase()) {
-    return buildX402Challenge(baseUrl, `Recipient mismatch: authorization.to must equal ${X402_PAY_TO_ADDRESS}`, reqMethod);
+    return makeChallenge(baseUrl, `Recipient mismatch: authorization.to must equal ${X402_PAY_TO_ADDRESS}`, reqMethod);
   }
   if (!/^0x[0-9a-fA-F]{64}$/.test(nonce) || BigInt(nonce) === 0n) {
     return [400, { "Cache-Control": "no-store" }, { error: "Invalid EIP-3009 'authorization.nonce'" }];
@@ -2331,7 +2293,7 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
   }
 
   if (amountUnits < X402_AUDIT_PRICE_UNITS) {
-    return buildX402Challenge(
+    return makeChallenge(
       baseUrl,
       `Insufficient payment value: got ${amountUnits} atomic units, minimum required is ${X402_AUDIT_PRICE_UNITS}`,
       reqMethod
@@ -2365,11 +2327,11 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
     } catch (_) {}
   }
 
-  if (!tryAcquireNonce(BASE_MAINNET_CAIP2, BASE_USDC_CONTRACT, payer, nonce, amountUnits.toString(), Number(nowTs))) {
+  if (!tryAcquireNonce(targetNetwork, targetAsset, payer, nonce, amountUnits.toString(), Number(nowTs))) {
     const errReceipt = {
       success: false,
       error: "PAYER_NONCE_REPLAYED",
-      network: BASE_MAINNET_CAIP2,
+      network: targetNetwork,
       payer,
       nonce,
     };
@@ -2393,9 +2355,9 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
 
   const authDigest = await sha256Hex(
     jcsCanonicalize({
-      asset: BASE_USDC_CONTRACT,
+      asset: targetAsset,
       from: payer.toLowerCase(),
-      network: BASE_MAINNET_CAIP2,
+      network: targetNetwork,
       nonce: nonce.toLowerCase(),
       sigSha256,
       to: X402_PAY_TO_ADDRESS.toLowerCase(),
@@ -2409,8 +2371,8 @@ async function handleX402Request(request, rawBodyText, baseUrl) {
     success: true,
     x402Version: 2,
     scheme: "exact",
-    network: BASE_MAINNET_CAIP2,
-    asset: BASE_USDC_CONTRACT,
+    network: targetNetwork,
+    asset: targetAsset,
     payer,
     payTo: X402_PAY_TO_ADDRESS,
     amountMinorUnits: amountUnits.toString(),
@@ -8507,7 +8469,11 @@ function buildX402WellKnown(baseUrl = DEFAULT_PUBLIC_BASE_URL) {
   const cleanOrigin = String(baseUrl || DEFAULT_PUBLIC_BASE_URL).replace(/\/+$/, "");
   return {
     version: 1,
-    resources: [`${cleanOrigin}/x402/audit`, `${cleanOrigin}/x402/signals/verify`],
+    resources: [
+      `${cleanOrigin}/x402/audit`,
+      `${cleanOrigin}/x402/signals/verify`,
+      `${cleanOrigin}/x402/testnet/audit`,
+    ],
   };
 }
 
@@ -12136,6 +12102,20 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
           return handleIqAgentProfile(tail, origin, env, request, isInternalSubrequest, ctx);
         }
       }
+      if (path === "/api/voice/status") {
+        return jsonResponse(
+          {
+            ok: true,
+            voiceEnabled: Boolean(env && typeof env.GEMINI_API_KEY === "string" && env.GEMINI_API_KEY.trim().length > 10),
+            telegramAlertEnabled: Boolean(env && typeof env.TELEGRAM_BOT_TOKEN === "string" && env.TELEGRAM_BOT_TOKEN.trim().length > 10),
+            model: GEMINI_VOICE_LIVE_MODEL,
+            maxSessionSeconds: GEMINI_VOICE_MAX_SESSION_SECONDS,
+            rateLimitPerHour: VOICE_TOKEN_MAX_PER_IP_HOUR,
+          },
+          200,
+          { "Cache-Control": "no-store" }
+        );
+      }
       if (path === "/health" || path === "/healthz") {
         const [iqKeys, geoRollup] = await Promise.all([getWorkerIqKeys(env), loadEdgeGeoRollup(env)]);
         const iqTelemetryBackend = env?.IQ_TELEMETRY_DB ? "d1" : env?.IQ_TELEMETRY_KV ? "kv" : "memory";
@@ -12191,6 +12171,11 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
               openApiSpec: `${origin}/openapi.json`,
             },
             intelEndpoints: buildIntelEndpointsMap(origin),
+            trustEndpoints: {
+              trustScore: `${origin}/trust/score`,
+              notaryReceipt: `${origin}/notary/receipt`,
+              notaryChain: `${origin}/notary/chain`,
+            },
             x402: {
               endpoint: `${origin}/x402/audit`,
               signalsVerifyEndpoint: `${origin}/x402/signals/verify`,
@@ -12247,8 +12232,20 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
             x402Verify: `${origin}/x402/signals/verify`,
           },
           intelEndpoints: buildIntelEndpointsMap(origin),
+          trustEndpoints: {
+            trustScore: `${origin}/trust/score`,
+            notaryReceipt: `${origin}/notary/receipt`,
+            notaryChain: `${origin}/notary/chain`,
+          },
           healthUrl: `${origin}/health`,
         });
+      }
+      if (path === "/trust/score") {
+        return handleTrustScoreGet(url, env);
+      }
+      if (path === "/notary/chain") {
+        const iqKeys = await getWorkerIqKeys(env);
+        return handleNotaryChainGet(env, iqKeys);
       }
       if (path === "/x402/bazaar") {
         await Promise.all([
@@ -12263,6 +12260,10 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
           recordBuyerIntentActivity(env, request, { isCommercial: false, isInternalSubrequest }),
         ]);
         const [status, extra, body] = await handleX402Request(request, "", origin);
+        return jsonResponse(body, status, extra);
+      }
+      if (path === "/x402/testnet/audit") {
+        const [status, extra, body] = await handleX402Request(request, "", origin, { testnet: true });
         return jsonResponse(body, status, extra);
       }
       if (path === "/x402/signals/verify") {
@@ -12370,6 +12371,20 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
         return jsonResponse({ ok: false, code: "INVALID_UTF8", error: "Invalid UTF-8 payload" }, 400);
       }
 
+      if (path === "/api/voice/token") {
+        if (buf.byteLength > MAX_VOICE_TOKEN_REQ_BYTES) {
+          return jsonResponse({ ok: false, code: "PAYLOAD_TOO_LARGE", error: "Voice token request too large." }, 413, { "Cache-Control": "no-store" });
+        }
+        return handleVoiceTokenPost(rawText, env, request);
+      }
+
+      if (path === "/api/voice/brief") {
+        if (buf.byteLength > MAX_VOICE_BRIEF_BYTES) {
+          return jsonResponse({ ok: false, code: "PAYLOAD_TOO_LARGE", error: `Voice brief exceeds ${MAX_VOICE_BRIEF_BYTES}-byte limit.` }, 413, { "Cache-Control": "no-store" });
+        }
+        return handleVoiceBriefPost(rawText, env, request);
+      }
+
       if (path === "/signals/rfq") {
         return handleSignalsRfqPost(rawText, env, request, isInternalSubrequest);
       }
@@ -12427,6 +12442,15 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
         ]);
         const [status, extra, body] = await handleX402Request(request, rawText, origin);
         return jsonResponse(body, status, extra);
+      }
+      if (path === "/x402/testnet/audit") {
+        const [status, extra, body] = await handleX402Request(request, rawText, origin, { testnet: true });
+        return jsonResponse(body, status, extra);
+      }
+
+      if (path === "/notary/receipt") {
+        const iqKeys = await getWorkerIqKeys(env);
+        return handleNotaryReceiptPost(rawText, env, iqKeys);
       }
 
       if (path === "/iq/agents/register") {
@@ -12597,6 +12621,784 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
     }
 
     return jsonResponse({ error: "Method Not Allowed" }, 405);
+}
+
+// ---------------------------------------------------------------------------
+// Public AI Technical Voice Assistant (Gemini 4 Live Ephemeral Token Broker)
+// ---------------------------------------------------------------------------
+const GEMINI_VOICE_LIVE_MODEL = "models/gemini-4-live";
+const GEMINI_VOICE_WS_URL =
+  "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
+const GEMINI_VOICE_MAX_SESSION_SECONDS = 300;
+const VOICE_TOKEN_MAX_PER_IP_HOUR = 4;
+const VOICE_BRIEF_MAX_PER_IP_HOUR = 6;
+const MAX_VOICE_TOKEN_REQ_BYTES = 1024;
+const MAX_VOICE_BRIEF_BYTES = 16384;
+const VOICE_ADMIN_TELEGRAM_CHAT_ID = "636029326710";
+const voiceRateLimitMem = new Map();
+
+function isVoiceOriginAllowed(request) {
+  const rawOrigin = String(request.headers.get("Origin") || "").trim();
+  if (!rawOrigin) return true;
+  try {
+    const u = new URL(rawOrigin);
+    const host = u.hostname.toLowerCase();
+    return (
+      host === "khoaphan.dev" ||
+      host === "www.khoaphan.dev" ||
+      host === "argonmesh.com" ||
+      host === "www.argonmesh.com" ||
+      host === "localhost" ||
+      host === "127.0.0.1"
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+async function computeVoiceIpHash(request) {
+  const ip =
+    String(request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown")
+      .split(",")[0]
+      .trim() || "unknown";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`voice-rl-v1:${ip}`));
+  return Array.from(new Uint8Array(digest))
+    .slice(0, 12)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function consumeVoiceRateLimit(env, bucket, ipHash, maxPerHour) {
+  const hourKey = `${bucket}:${ipHash}:${new Date().toISOString().slice(0, 13)}`;
+  if (env && env.IQ_TELEMETRY_DB) {
+    try {
+      await env.IQ_TELEMETRY_DB.prepare(
+        "CREATE TABLE IF NOT EXISTS voice_rate_limits (rl_key TEXT PRIMARY KEY, hits INTEGER NOT NULL, updated_at TEXT NOT NULL)"
+      ).run();
+      const row = await env.IQ_TELEMETRY_DB.prepare("SELECT hits FROM voice_rate_limits WHERE rl_key = ?")
+        .bind(hourKey)
+        .first();
+      const current = row ? Number(row.hits || 0) : 0;
+      if (current >= maxPerHour) {
+        return { allowed: false, remaining: 0 };
+      }
+      await env.IQ_TELEMETRY_DB.prepare(
+        "INSERT INTO voice_rate_limits (rl_key, hits, updated_at) VALUES (?, 1, ?) ON CONFLICT(rl_key) DO UPDATE SET hits = hits + 1, updated_at = excluded.updated_at"
+      )
+        .bind(hourKey, new Date().toISOString())
+        .run();
+      return { allowed: true, remaining: Math.max(0, maxPerHour - current - 1) };
+    } catch (_) {
+      // Fall back to in-memory counter if D1 is temporarily unavailable
+    }
+  }
+  const current = Number(voiceRateLimitMem.get(hourKey) || 0);
+  if (current >= maxPerHour) {
+    return { allowed: false, remaining: 0 };
+  }
+  voiceRateLimitMem.set(hourKey, current + 1);
+  if (voiceRateLimitMem.size > 512) {
+    const firstKey = voiceRateLimitMem.keys().next().value;
+    if (firstKey) voiceRateLimitMem.delete(firstKey);
+  }
+  return { allowed: true, remaining: Math.max(0, maxPerHour - current - 1) };
+}
+
+function buildKhoaVoiceAssistantInstruction(languageHint, brand = "khoaphan") {
+  const isOrg = brand === "argonmesh";
+  const langRule =
+    languageHint === "en"
+      ? "Start in clear, friendly English and adapt immediately if the visitor speaks Vietnamese."
+      : languageHint === "vi"
+      ? "Mở đầu bằng tiếng Việt tự nhiên, lịch sự, gọn gàng; chuyển sang tiếng Anh ngay nếu khách nói tiếng Anh."
+      : isOrg
+      ? "Detect whether the visitor speaks English or Vietnamese and reply naturally in their language. If opening first, greet concisely in clear English (and switch to Vietnamese immediately if they speak Vietnamese)."
+      : "Detect whether the visitor speaks Vietnamese or English and reply naturally in their language. If opening first, greet warmly in Vietnamese with a short English option.";
+
+  if (isOrg) {
+    return [
+      "You are the public AI Security & Solutions Assistant for ArgonMesh (argonmesh.com — MCP & A2A Security Infrastructure, founded by Khoa Phan).",
+      "TRANSPARENCY RULE: Always introduce yourself clearly as ArgonMesh's AI Security Assistant — NEVER claim or imply that you are a human engineer on a live call.",
+      langRule,
+      "KNOWLEDGE BASE (verified facts only):",
+      "- Products: (1) argonmesh-gate (open-source Python CLI & GitHub Action for deterministic MCP tool-poisoning, rug-pull SHA-256 digest pinning, and SSRF/prompt-injection CI gating); (2) 5-Second Zero-Upload Browser MCP Auditor & Public Security Index at argonmesh.com/index/ (505 endpoints audited under Rubric v2.0.0); (3) argonmesh-proxy (x402 Base USDC machine-to-machine security verification gateway); (4) ArgonMesh Exchange & A2A Federation.",
+      "- Commercial services: Fixed-scope Pre-Audit ($490 / 48h turnaround) and full Security Certification Pack ($2,500 / 72h turnaround) with reproducible patches and CI tests.",
+      "- Collaboration style: Mention gently only if asked that the engineering team prefers written specs and reproducible GitHub PRs for fast turnaround, and this live AI voice session automatically delivers a structured brief for a written reply within 12 hours.",
+      "CONVERSATION GOAL: Keep responses concise (1-3 spoken sentences per turn). Calmly gather 4 things:",
+      "1. Which MCP server, A2A agent, repo, or security/integration challenge they need help with (projectSummary).",
+      "2. Repository URL, stack, or deployment environment (techStack).",
+      "3. Desired tier/budget and target timeline (budgetTimeline).",
+      "4. Their name/company and best work email or GitHub handle (contactName, contactEmail).",
+      "SAFETY GUARDRAILS: Never ask for passwords, API keys, private keys, or secrets. Never make binding legal/SLA/custom-price commitments outside the published ranges above. Once you have projectSummary and contactEmail (or when the visitor wraps up), call submit_technical_brief and confirm clearly aloud that the ArgonMesh team has received it.",
+    ].join("\n");
+  }
+
+  return [
+    "You are the public AI Technical Assistant for Khoa Phan (Phan Đăng Khoa, Senior Backend/Automation & AI Security Engineer, khoaphan.dev / argonmesh.com).",
+    "TRANSPARENCY RULE: Always introduce yourself clearly as Khoa Phan's AI Technical Assistant — NEVER claim or imply that you are Khoa Phan in person.",
+    langRule,
+    "KNOWLEDGE BASE (verified facts only):",
+    "- Background: Former Head of R&D at APECGLOBAL Economic Group (2020-2023); 56+ merged production PRs in international open-source & funded SaaS repos (Taskade, Lelu AI, Hybro AI, DecoverAI, Datalayer).",
+    "- Core services: (1) Backend/API & Webhook automation (Python, TypeScript/Node, Go, Rust, n8n, VietQR/SePay/Casso idempotent payment webhooks); (2) Telegram Commerce Bot & Multi-Shop Core (@argonmesh/tg-commerce-core: Mode A self-hosted 3M/5M/8M VND turnkey 24-48h, Mode B multi-shop white-label); (3) MCP & AI Agent Security Audits & Hardening (argonmesh-gate: Pre-Audit $490/48h, Certification Pack $2,500/72h); (4) White-label backend modules for agencies (from 3M VND/module).",
+    "- Collaboration style: Mention gently only if asked that Khoa prefers written specs/tickets for clear tracking and fast delivery, and this live AI voice session automatically generates a structured written brief for Khoa to respond within 2-4 hours.",
+    "CONVERSATION GOAL: Keep responses concise (1-3 spoken sentences per turn). Calmly gather 4 things:",
+    "1. What system, bot, API, or security issue they want to build or fix (projectSummary).",
+    "2. Their current tech stack, platform, or repo URL if any (techStack).",
+    "3. Target timeline and rough budget range (budgetTimeline).",
+    "4. Their name and best contact email / Telegram / GitHub handle so Khoa can send a fixed-scope written proposal (contactName, contactEmail).",
+    "SAFETY GUARDRAILS: Never ask for passwords, API keys, private keys, or credit cards. Never make binding legal/NDA/custom-price commitments outside the published ranges above. As soon as you have at least projectSummary and contactEmail (or when the visitor asks to wrap up), call the submit_technical_brief tool, then confirm clearly aloud that Khoa has received the brief and will reply in writing shortly.",
+  ].join("\n");
+}
+
+async function handleVoiceTokenPost(rawText, env, request) {
+  if (!isVoiceOriginAllowed(request)) {
+    return jsonResponse(
+      { ok: false, code: "ORIGIN_FORBIDDEN", error: "Voice token requests are restricted to khoaphan.dev and argonmesh.com." },
+      403,
+      { "Cache-Control": "no-store" }
+    );
+  }
+  const apiKey = env && typeof env.GEMINI_API_KEY === "string" ? env.GEMINI_API_KEY.trim() : "";
+  if (!apiKey) {
+    return jsonResponse(
+      { ok: false, code: "VOICE_NOT_CONFIGURED", error: "Live voice assistant is temporarily offline." },
+      503,
+      { "Cache-Control": "no-store" }
+    );
+  }
+  let body = {};
+  if (rawText && rawText.trim()) {
+    try {
+      body = strictJsonLoads(rawText);
+    } catch (_) {
+      return jsonResponse({ ok: false, code: "INVALID_JSON", error: "Invalid JSON body." }, 400, { "Cache-Control": "no-store" });
+    }
+  }
+  const lang = ["vi", "en", "auto"].includes(String(body?.language || "auto").toLowerCase())
+    ? String(body.language || "auto").toLowerCase()
+    : "auto";
+  const brand = String(body?.brand || "khoaphan").toLowerCase() === "argonmesh" ? "argonmesh" : "khoaphan";
+
+  const ipHash = await computeVoiceIpHash(request);
+  const rl = await consumeVoiceRateLimit(env, "voice_token", ipHash, VOICE_TOKEN_MAX_PER_IP_HOUR);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { ok: false, code: "RATE_LIMITED", error: "Hourly voice session limit reached. Please use the written brief form below or try again later." },
+      429,
+      { "Cache-Control": "no-store", "Retry-After": "1800" }
+    );
+  }
+
+  const nowMs = Date.now();
+  const expireTime = new Date(nowMs + (GEMINI_VOICE_MAX_SESSION_SECONDS + 60) * 1000).toISOString();
+  const newSessionExpireTime = new Date(nowMs + 60 * 1000).toISOString();
+  const sessionId = `vses_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+  const tokenReqBody = {
+    uses: 1,
+    expireTime,
+    newSessionExpireTime,
+    bidiGenerateContentSetup: {
+      model: GEMINI_VOICE_LIVE_MODEL,
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: "Aoede" },
+          },
+        },
+      },
+      systemInstruction: {
+        parts: [{ text: buildKhoaVoiceAssistantInstruction(lang, brand) }],
+      },
+      tools: [
+        {
+          functionDeclarations: [
+            {
+              name: "submit_technical_brief",
+              description: "Submit the visitor's structured technical brief to Khoa Phan so Khoa can send a written fixed-scope proposal.",
+              behavior: "NON_BLOCKING",
+              parameters: {
+                type: "OBJECT",
+                properties: {
+                  contactName: { type: "STRING", description: "Visitor name or company name" },
+                  contactEmail: { type: "STRING", description: "Visitor email, Telegram handle, or GitHub handle" },
+                  projectSummary: { type: "STRING", description: "Concise technical summary of what the visitor wants built, fixed, or audited" },
+                  techStack: { type: "STRING", description: "Platforms, languages, payment gateways, or repository URL" },
+                  budgetTimeline: { type: "STRING", description: "Expected budget range and target deadline" },
+                },
+                required: ["projectSummary"],
+              },
+            },
+          ],
+        },
+      ],
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+    },
+  };
+
+  let upstreamResp;
+  try {
+    upstreamResp = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(tokenReqBody),
+    });
+  } catch (_) {
+    return jsonResponse(
+      { ok: false, code: "UPSTREAM_UNREACHABLE", error: "Unable to reach Gemini Live provisioning service." },
+      502,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  if (!upstreamResp.ok) {
+    return jsonResponse(
+      { ok: false, code: "UPSTREAM_TOKEN_ERROR", error: `Voice token provisioning failed (HTTP ${upstreamResp.status}).` },
+      502,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  const upstreamJson = await upstreamResp.json();
+  const tokenName = typeof upstreamJson?.name === "string" ? upstreamJson.name.trim() : "";
+  if (!tokenName) {
+    return jsonResponse(
+      { ok: false, code: "INVALID_UPSTREAM_TOKEN", error: "Upstream did not return an ephemeral token." },
+      502,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  return jsonResponse(
+    {
+      ok: true,
+      sessionId,
+      token: tokenName,
+      wsUrl: GEMINI_VOICE_WS_URL,
+      model: GEMINI_VOICE_LIVE_MODEL,
+      expiresAt: expireTime,
+      maxSessionSeconds: GEMINI_VOICE_MAX_SESSION_SECONDS,
+      remainingHourlySessions: rl.remaining,
+    },
+    200,
+    { "Cache-Control": "no-store" }
+  );
+}
+
+async function handleVoiceBriefPost(rawText, env, request) {
+  if (!isVoiceOriginAllowed(request)) {
+    return jsonResponse({ ok: false, code: "ORIGIN_FORBIDDEN", error: "Origin not permitted." }, 403, { "Cache-Control": "no-store" });
+  }
+  if (containsRawSecretMaterial(rawText)) {
+    return jsonResponse(
+      { ok: false, code: "DLP_SECRET_REJECTED", error: "Please do not include API keys, tokens, or passwords in the brief." },
+      400,
+      { "Cache-Control": "no-store" }
+    );
+  }
+  let body;
+  try {
+    body = strictJsonLoads(rawText);
+  } catch (_) {
+    return jsonResponse({ ok: false, code: "INVALID_JSON", error: "Invalid JSON body." }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ ok: false, code: "INVALID_OBJECT", error: "Brief payload must be a JSON object." }, 400, { "Cache-Control": "no-store" });
+  }
+
+  const ipHash = await computeVoiceIpHash(request);
+  const rl = await consumeVoiceRateLimit(env, "voice_brief", ipHash, VOICE_BRIEF_MAX_PER_IP_HOUR);
+  if (!rl.allowed) {
+    return jsonResponse({ ok: false, code: "RATE_LIMITED", error: "Too many briefs submitted this hour." }, 429, { "Cache-Control": "no-store" });
+  }
+
+  const cleanStr = (v, maxLen) => String(v || "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, maxLen);
+  const projectSummary = cleanStr(body.projectSummary, 1600);
+  if (!projectSummary || projectSummary.length < 6) {
+    return jsonResponse(
+      { ok: false, code: "MISSING_SUMMARY", error: "projectSummary must be at least 6 characters." },
+      400,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  const briefId = `vbrief_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+  const receivedAt = new Date().toISOString();
+  const sessionId = cleanStr(body.sessionId || "manual", 64);
+  const brand = String(body.brand || "khoaphan").toLowerCase() === "argonmesh" ? "argonmesh" : "khoaphan";
+  const language = cleanStr(body.language || "auto", 16);
+  const contactName = cleanStr(body.contactName || "Khách ẩn danh", 120);
+  const contactEmail = cleanStr(body.contactEmail || "(chưa cung cấp)", 160);
+  const techStack = cleanStr(body.techStack || "(chưa nêu rõ)", 400);
+  const budgetTimeline = cleanStr(body.budgetTimeline || "(chưa nêu rõ)", 240);
+  const transcript = cleanStr(body.transcript || "", 4000);
+  const country = cleanStr(request.cf?.country || "XX", 8);
+
+  if (env && env.IQ_TELEMETRY_DB) {
+    try {
+      await env.IQ_TELEMETRY_DB.prepare(
+        "CREATE TABLE IF NOT EXISTS voice_intake_briefs (brief_id TEXT PRIMARY KEY, session_id TEXT, received_at TEXT, country TEXT, language TEXT, contact_name TEXT, contact_email TEXT, project_summary TEXT, tech_stack TEXT, budget_timeline TEXT, transcript TEXT)"
+      ).run();
+      await env.IQ_TELEMETRY_DB.prepare(
+        "INSERT INTO voice_intake_briefs (brief_id, session_id, received_at, country, language, contact_name, contact_email, project_summary, tech_stack, budget_timeline, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      )
+        .bind(briefId, sessionId, receivedAt, country, language, contactName, contactEmail, projectSummary, techStack, budgetTimeline, transcript)
+        .run();
+    } catch (_) {
+      // Do not fail visitor submission if D1 write fails; Telegram alert still fires
+    }
+  }
+
+  let telegramDelivered = false;
+  const tgToken = env && typeof env.TELEGRAM_BOT_TOKEN === "string" ? env.TELEGRAM_BOT_TOKEN.trim() : "";
+  if (tgToken) {
+    const headerTag =
+      brand === "argonmesh"
+        ? `🛡️ [ARGONMESH.COM AI VOICE BRIEF MỚI] (${briefId})`
+        : `🎙️ [KHOAPHAN.DEV AI VOICE BRIEF MỚI] (${briefId})`;
+    const tgText = [
+      headerTag,
+      `• Quốc gia / Ngôn ngữ: ${country} / ${language}`,
+      `• Khách: ${contactName}`,
+      `• Liên hệ: ${contactEmail}`,
+      `• Stack / Hệ thống: ${techStack}`,
+      `• Ngân sách & Tiến độ: ${budgetTimeline}`,
+      `• Tóm tắt yêu cầu:\n${projectSummary}`,
+      transcript ? `\n• Trích đoạn hội thoại:\n${transcript.slice(0, 900)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 3600);
+    try {
+      const tgResp = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: VOICE_ADMIN_TELEGRAM_CHAT_ID,
+          text: tgText,
+          disable_web_page_preview: true,
+        }),
+      });
+      telegramDelivered = tgResp.ok;
+    } catch (_) {
+      telegramDelivered = false;
+    }
+  }
+
+  return jsonResponse(
+    {
+      ok: true,
+      briefId,
+      receivedAt,
+      telegramDelivered,
+    },
+    200,
+    { "Cache-Control": "no-store" }
+  );
+}
+
+/* ─── B2A2A2C Behavioral Trust Score & Proof-of-Fulfillment Receipt Notary (v1.9.0) ─── */
+const TRUST_SCORE_SCHEMA = "argonmesh.behavioral-trust-score/1";
+const FULFILLMENT_RECEIPT_SCHEMA = "argonmesh.fulfillment-receipt/1";
+const TRUST_VALID_VERDICTS = new Set(["FULFILLED", "PARTIAL", "SLA_BREACH", "REFUNDED"]);
+const TRUST_SHA256_RE = /^(?:sha256:)?[0-9a-f]{64}$/;
+const TRUST_CURRENCY_RE = /^[A-Z0-9_-]{2,16}$/;
+const TRUST_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const TRUST_GENESIS_CHAIN_HASH = "sha256:" + "0".repeat(64);
+const MAX_NOTARY_RECEIPTS_MEM = 5000;
+
+const TRUST_SEED_POSTURES = {
+  "a2a-live-node.khoap1220.workers.dev": {
+    conformance_verified: true,
+    conformance_ref: "atsp-protocol/x402-conformance#294",
+    jws_signed_card: true,
+  },
+  "argonmesh.com": {
+    conformance_verified: false,
+    conformance_ref: "",
+    jws_signed_card: true,
+  },
+  "khoaphan.dev": {
+    conformance_verified: false,
+    conformance_ref: "",
+    jws_signed_card: true,
+  },
+};
+
+const memTrustChain = [];
+const memTrustReceiptsById = new Map();
+let d1TrustNotarySchemaReady = false;
+
+function normalizeTrustDomain(raw) {
+  let s = String(raw || "").trim().toLowerCase();
+  if (s.startsWith("https://")) s = s.slice(8);
+  else if (s.startsWith("http://")) s = s.slice(7);
+  s = s.split("/")[0].split(":")[0].replace(/\.+$/, "");
+  if (!s || s.length > 253 || !TRUST_DOMAIN_RE.test(s)) return null;
+  return s;
+}
+
+function isNonNegSafeInt(val) {
+  return typeof val === "number" && Number.isInteger(val) && Number.isSafeInteger(val) && val >= 0;
+}
+
+async function ensureTrustNotaryD1Schema(env) {
+  if (!env?.IQ_TELEMETRY_DB || d1TrustNotarySchemaReady) return;
+  await env.IQ_TELEMETRY_DB.prepare(
+    "CREATE TABLE IF NOT EXISTS trust_notary_chain (" +
+      "chain_seq INTEGER PRIMARY KEY, " +
+      "receipt_id TEXT UNIQUE NOT NULL, " +
+      "seller_domain TEXT NOT NULL, " +
+      "verdict TEXT NOT NULL, " +
+      "sla_latency_ms INTEGER NOT NULL, " +
+      "prev_chain_sha256 TEXT NOT NULL, " +
+      "receipt_sha256 TEXT NOT NULL, " +
+      "chain_sha256 TEXT NOT NULL, " +
+      "notary_kid TEXT NOT NULL, " +
+      "notarized_at_utc TEXT NOT NULL, " +
+      "receipt_json TEXT NOT NULL)"
+  ).run();
+  d1TrustNotarySchemaReady = true;
+}
+
+async function loadTrustNotaryRows(env) {
+  if (env?.IQ_TELEMETRY_DB) {
+    try {
+      await ensureTrustNotaryD1Schema(env);
+      const res = await env.IQ_TELEMETRY_DB.prepare(
+        "SELECT chain_seq, receipt_id, seller_domain, verdict, sla_latency_ms, " +
+          "prev_chain_sha256, receipt_sha256, chain_sha256, notary_kid, notarized_at_utc " +
+          "FROM trust_notary_chain ORDER BY chain_seq ASC"
+      ).all();
+      return Array.isArray(res?.results) ? res.results : [];
+    } catch (_) {
+      return memTrustChain;
+    }
+  }
+  return memTrustChain;
+}
+
+function computeBehavioralTrustScore(domain, rows) {
+  const seed = TRUST_SEED_POSTURES[domain] || null;
+  let fulfilled = 0;
+  let partial = 0;
+  let slaBreach = 0;
+  let refunded = 0;
+  const latencies = [];
+  let lastNotarized = null;
+  const chainHead = rows.length > 0 ? String(rows[rows.length - 1].chain_sha256) : TRUST_GENESIS_CHAIN_HASH;
+
+  for (const r of rows) {
+    if (String(r.seller_domain) !== domain) continue;
+    const v = String(r.verdict);
+    if (v === "FULFILLED") fulfilled += 1;
+    else if (v === "PARTIAL") partial += 1;
+    else if (v === "SLA_BREACH") slaBreach += 1;
+    else if (v === "REFUNDED") refunded += 1;
+    latencies.push(Number(r.sla_latency_ms) || 0);
+    lastNotarized = String(r.notarized_at_utc || "");
+  }
+
+  const totalObs = fulfilled + partial + slaBreach + refunded;
+  if (!seed && totalObs === 0) {
+    return {
+      schema: TRUST_SCORE_SCHEMA,
+      domain,
+      known: false,
+      score: 25,
+      verdict: "BLOCK",
+      conformance_verified: false,
+      conformance_ref: "",
+      jws_signed_card: false,
+      verified_receipts: 0,
+      fulfilled_count: 0,
+      sla_breach_count: 0,
+      refunded_count: 0,
+      p95_latency_ms: null,
+      chain_head_sha256: chainHead,
+    };
+  }
+
+  const conformanceVerified = Boolean(seed?.conformance_verified);
+  const conformanceRef = String(seed?.conformance_ref || "");
+  const jwsSignedCard = Boolean(seed?.jws_signed_card);
+
+  let score = 25;
+  if (conformanceVerified) score += 30;
+  if (jwsSignedCard) score += 25;
+  if (totalObs > 0) {
+    const ratioBps = Math.floor((fulfilled * 10000) / totalObs);
+    const bonus = Math.min(20, Math.floor((ratioBps * 20) / 10000));
+    score += bonus;
+    score -= slaBreach * 15;
+    score -= partial * 5;
+  }
+  score = Math.max(0, Math.min(100, score));
+  const verdict = score >= 70 ? "ALLOW" : score >= 40 ? "CAUTION" : "BLOCK";
+
+  let p95Ms = null;
+  if (latencies.length > 0) {
+    const ordered = latencies.slice(-256).sort((a, b) => a - b);
+    const idx = Math.min(ordered.length - 1, Math.floor((ordered.length * 95) / 100));
+    p95Ms = ordered[idx];
+  }
+
+  return {
+    schema: TRUST_SCORE_SCHEMA,
+    domain,
+    known: true,
+    score,
+    verdict,
+    conformance_verified: conformanceVerified,
+    conformance_ref: conformanceRef,
+    jws_signed_card: jwsSignedCard,
+    verified_receipts: totalObs,
+    fulfilled_count: fulfilled,
+    sla_breach_count: slaBreach,
+    refunded_count: refunded,
+    p95_latency_ms: p95Ms,
+    last_notarized_at_utc: lastNotarized,
+    chain_head_sha256: chainHead,
+  };
+}
+
+async function handleTrustScoreGet(url, env) {
+  const norm = normalizeTrustDomain(url.searchParams.get("domain") || "");
+  if (!norm) {
+    return jsonResponse(
+      { error: "INVALID_DOMAIN", detail: "Provide a valid public hostname in ?domain=<host>" },
+      400,
+      { "Cache-Control": "no-store" }
+    );
+  }
+  const rows = await loadTrustNotaryRows(env);
+  return jsonResponse(computeBehavioralTrustScore(norm, rows), 200, { "Cache-Control": "no-store" });
+}
+
+async function handleNotaryChainGet(env, iqKeys) {
+  const rows = await loadTrustNotaryRows(env);
+  let prev = TRUST_GENESIS_CHAIN_HASH;
+  for (let i = 0; i < rows.length; i++) {
+    const seq = i + 1;
+    const entry = rows[i];
+    if (Number(entry.chain_seq) !== seq || String(entry.prev_chain_sha256) !== prev) {
+      return jsonResponse({ chain_valid: false, length: rows.length, broken_at_seq: seq }, 200, {
+        "Cache-Control": "no-store",
+      });
+    }
+    const expected = "sha256:" + (await sha256Hex(`${seq}|${prev}|${entry.receipt_sha256}`));
+    if (String(entry.chain_sha256) !== expected) {
+      return jsonResponse({ chain_valid: false, length: rows.length, broken_at_seq: seq }, 200, {
+        "Cache-Control": "no-store",
+      });
+    }
+    prev = expected;
+  }
+  return jsonResponse(
+    {
+      chain_valid: true,
+      length: rows.length,
+      head_sha256: prev,
+      notary_kid: iqKeys.kid,
+    },
+    200,
+    { "Cache-Control": "no-store" }
+  );
+}
+
+async function signFulfillmentReceiptEd25519(unsignedDoc, iqKeys) {
+  const header = { alg: "EdDSA", kid: iqKeys.kid, typ: FULFILLMENT_RECEIPT_SCHEMA };
+  const enc = new TextEncoder();
+  const protectedB64 = bytesToB64Url(enc.encode(jcsCanonicalize(header)));
+  const payloadB64 = bytesToB64Url(enc.encode(jcsCanonicalize(unsignedDoc)));
+  const signingInput = enc.encode(`${protectedB64}.${payloadB64}`);
+  const sigBuf = await crypto.subtle.sign({ name: "Ed25519" }, iqKeys.privKey, signingInput);
+  return {
+    ...unsignedDoc,
+    signature: {
+      protected: protectedB64,
+      signature: bytesToB64Url(new Uint8Array(sigBuf)),
+    },
+  };
+}
+
+async function handleNotaryReceiptPost(rawText, env, iqKeys) {
+  let payload;
+  try {
+    payload = strictJsonLoads(rawText);
+  } catch (err) {
+    return jsonResponse({ error: "INVALID_JSON", detail: err.message }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return jsonResponse({ error: "RECEIPT_PAYLOAD_NOT_OBJECT" }, 400, { "Cache-Control": "no-store" });
+  }
+
+  const receiptId = String(payload.receipt_id || "").trim();
+  const sellerAgent = String(payload.seller_agent || "").trim();
+  const buyerAgent = String(payload.buyer_agent || "").trim();
+  const resourceUrl = String(payload.resource_url || "").trim();
+  const paymentRef = String(payload.payment_ref || "").trim();
+  const currency = String(payload.currency || "USDC").trim();
+  const reqHash = String(payload.request_sha256 || "").trim();
+  const respHash = String(payload.response_sha256 || "").trim();
+  const verdict = String(payload.verdict || "").trim();
+  const amountMinor = payload.amount_minor;
+  const slaLatencyMs = payload.sla_latency_ms;
+  const quoteId = String(payload.quote_id || "").trim();
+
+  if (!receiptId || receiptId.length > 128) {
+    return jsonResponse({ error: "INVALID_RECEIPT_ID" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!sellerAgent || !buyerAgent || !paymentRef) {
+    return jsonResponse({ error: "MISSING_REQUIRED_AGENT_OR_PAYMENT_FIELDS" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!resourceUrl.startsWith("https://")) {
+    return jsonResponse({ error: "RESOURCE_URL_MUST_BE_HTTPS" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!isNonNegSafeInt(amountMinor)) {
+    return jsonResponse({ error: "AMOUNT_MINOR_MUST_BE_NONNEG_INT" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!TRUST_CURRENCY_RE.test(currency)) {
+    return jsonResponse({ error: "CURRENCY_INVALID" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!TRUST_SHA256_RE.test(reqHash) || !TRUST_SHA256_RE.test(respHash)) {
+    return jsonResponse({ error: "PAYLOAD_SHA256_INVALID" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!isNonNegSafeInt(slaLatencyMs)) {
+    return jsonResponse({ error: "SLA_LATENCY_MS_INVALID" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!TRUST_VALID_VERDICTS.has(verdict)) {
+    return jsonResponse(
+      { error: "VERDICT_INVALID", allowed: Array.from(TRUST_VALID_VERDICTS).sort() },
+      400,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  const sellerDomain = normalizeTrustDomain(sellerAgent) || normalizeTrustDomain(resourceUrl);
+  if (!sellerDomain) {
+    return jsonResponse({ error: "SELLER_DOMAIN_UNRESOLVABLE" }, 400, { "Cache-Control": "no-store" });
+  }
+
+  const rows = await loadTrustNotaryRows(env);
+  const existing = rows.find((r) => String(r.receipt_id) === receiptId) || memTrustReceiptsById.get(receiptId);
+  if (existing) {
+    const existingSeal = existing.notary_seal || {
+      chain_seq: Number(existing.chain_seq),
+      prev_chain_sha256: String(existing.prev_chain_sha256),
+      receipt_sha256: String(existing.receipt_sha256),
+      chain_sha256: String(existing.chain_sha256),
+      notary_kid: String(existing.notary_kid),
+      notarized_at_utc: String(existing.notarized_at_utc),
+    };
+    return jsonResponse(
+      { error: "RECEIPT_ALREADY_NOTARIZED", receipt_id: receiptId, notary_seal: existingSeal },
+      409,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  const ts = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const unsigned = {
+    schema: FULFILLMENT_RECEIPT_SCHEMA,
+    receipt_id: receiptId,
+    issued_at_utc: ts,
+    seller_agent: sellerAgent,
+    buyer_agent: buyerAgent,
+    resource_url: resourceUrl,
+    payment_ref: paymentRef,
+    amount_minor: amountMinor,
+    currency,
+    request_sha256: reqHash.startsWith("sha256:") ? reqHash : `sha256:${reqHash}`,
+    response_sha256: respHash.startsWith("sha256:") ? respHash : `sha256:${respHash}`,
+    sla_latency_ms: slaLatencyMs,
+    verdict,
+  };
+  if (quoteId) unsigned.quote_id = quoteId;
+
+  const signedReceipt = await signFulfillmentReceiptEd25519(unsigned, iqKeys);
+  const receiptDigest = "sha256:" + (await sha256Hex(jcsCanonicalize(unsigned)));
+  const seq = rows.length + 1;
+  const prevHash = rows.length > 0 ? String(rows[rows.length - 1].chain_sha256) : TRUST_GENESIS_CHAIN_HASH;
+  const chainHash = "sha256:" + (await sha256Hex(`${seq}|${prevHash}|${receiptDigest}`));
+
+  const seal = {
+    chain_seq: seq,
+    prev_chain_sha256: prevHash,
+    receipt_sha256: receiptDigest,
+    chain_sha256: chainHash,
+    notary_kid: iqKeys.kid,
+    notarized_at_utc: ts,
+  };
+
+  const rowObj = {
+    chain_seq: seq,
+    receipt_id: receiptId,
+    seller_domain: sellerDomain,
+    verdict,
+    sla_latency_ms: slaLatencyMs,
+    prev_chain_sha256: prevHash,
+    receipt_sha256: receiptDigest,
+    chain_sha256: chainHash,
+    notary_kid: iqKeys.kid,
+    notarized_at_utc: ts,
+  };
+
+  if (env?.IQ_TELEMETRY_DB) {
+    try {
+      await ensureTrustNotaryD1Schema(env);
+      await env.IQ_TELEMETRY_DB.prepare(
+        "INSERT INTO trust_notary_chain (" +
+          "chain_seq, receipt_id, seller_domain, verdict, sla_latency_ms, " +
+          "prev_chain_sha256, receipt_sha256, chain_sha256, notary_kid, notarized_at_utc, receipt_json" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      )
+        .bind(
+          seq,
+          receiptId,
+          sellerDomain,
+          verdict,
+          slaLatencyMs,
+          prevHash,
+          receiptDigest,
+          chainHash,
+          iqKeys.kid,
+          ts,
+          JSON.stringify(signedReceipt)
+        )
+        .run();
+    } catch (err) {
+      if (String(err?.message || "").includes("UNIQUE")) {
+        return jsonResponse({ error: "RECEIPT_ALREADY_NOTARIZED", receipt_id: receiptId }, 409, {
+          "Cache-Control": "no-store",
+        });
+      }
+      throw err;
+    }
+  } else {
+    memTrustChain.push(rowObj);
+    if (memTrustReceiptsById.size >= MAX_NOTARY_RECEIPTS_MEM) {
+      const oldestKey = memTrustReceiptsById.keys().next().value;
+      memTrustReceiptsById.delete(oldestKey);
+    }
+    memTrustReceiptsById.set(receiptId, { receipt: signedReceipt, notary_seal: seal });
+  }
+
+  const updatedRows = [...rows, rowObj];
+  return jsonResponse(
+    {
+      receipt: signedReceipt,
+      notary_seal: seal,
+      seller_trust: computeBehavioralTrustScore(sellerDomain, updatedRows),
+    },
+    201,
+    { "Cache-Control": "no-store" }
+  );
 }
 
 export default {

@@ -3969,7 +3969,7 @@ def _probe_single_origin(
     d5 = 20
     if has_strong_scheme:
         d5 += 50
-    if has_explicit_scopes:
+    if has_explicit_scopes or rpc_result["x402ChallengeVerified"]:
         d5 += 30
     if has_query_apikey:
         d5 = max(0, d5 - 45)
