@@ -5245,8 +5245,8 @@ def test_v172_edge_worker_and_static_cdn_agent_card_exact_parity() -> None:
         assert len(static_card["signatures"]) == 2
         assert verify_agent_card_jws(py_card, static_jwks)["verified"] is True
         assert verify_agent_card_jws(py_card, static_jwks)["pqcPosture"] == "HYBRID_SLH_DSA"
-    assert verify_agent_card_jws(static_card, static_jwks)["verified"] is True
-    assert verify_agent_card_jws(static_card, static_jwks)["pqcPosture"] == "HYBRID_SLH_DSA"
+        assert verify_agent_card_jws(static_card, static_jwks)["verified"] is True
+        assert verify_agent_card_jws(static_card, static_jwks)["pqcPosture"] == "HYBRID_SLH_DSA"
 
 
 # ---------------------------------------------------------------------------
