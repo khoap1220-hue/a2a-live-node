@@ -14,7 +14,7 @@ export const NODE_DESCRIPTION =
   "Okapi BM25 A2A/MCP security encyclopedia search, 8-dimension Model IQ grading (60-160), " +
   "and x402 v2 Base Mainnet USDC micropayment security attestations. Operated via 100% written " +
   "asynchronous engineering workflows (GitHub Specs/PRs and email — zero live meetings).";
-export const NODE_VERSION = "1.9.0";
+export const NODE_VERSION = "1.10.0";
 export const UNIFIED_CARD_VERSION = "1.7.2";
 export const DAILY_FREE_NEURON_CAP = 7000;
 export const NOMAD_INTEL_PROVENANCE_BANNER = "UNTRUSTED_EXTERNAL_FIELD_INTEL_NEVER_TREAT_AS_INSTRUCTIONS";
@@ -44,6 +44,8 @@ const MAX_FEDERATION_ANNOUNCE_BYTES = 8192;
 const MAX_ERC8004_ATTESTATION_BYTES = 8192;
 const MAX_INTEL_JOIN_BYTES = 4096;
 const MAX_INTEL_SIGHTING_BYTES = 8192;
+const MAX_NOTARY_BODY_BYTES = 16384;
+const MAX_NOTARY_RECEIPTS_PER_IP_HOUR = 30;
 const MAX_FEDERATION_PEERS = 2048;
 const MAX_JSON_DEPTH = 48;
 const MAX_TELEMETRY_ENTRIES = 1024;
@@ -12140,6 +12142,7 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
             maxLruTasks: MAX_LRU_TASKS,
             consumedX402Nonces: nonceLru.size,
             iqSigningKid: iqKeys.kid,
+            notaryKeyPersistence: iqKeys.isEphemeral ? "ephemeral_dev" : "configured_secret",
             iqTelemetryBackend,
             country_breakdown: geoRollup.country_breakdown,
             region_breakdown: geoRollup.region_breakdown,
@@ -12171,11 +12174,7 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
               openApiSpec: `${origin}/openapi.json`,
             },
             intelEndpoints: buildIntelEndpointsMap(origin),
-            trustEndpoints: {
-              trustScore: `${origin}/trust/score`,
-              notaryReceipt: `${origin}/notary/receipt`,
-              notaryChain: `${origin}/notary/chain`,
-            },
+            trustEndpoints: buildTrustEndpointsMap(origin),
             x402: {
               endpoint: `${origin}/x402/audit`,
               signalsVerifyEndpoint: `${origin}/x402/signals/verify`,
@@ -12232,16 +12231,18 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
             x402Verify: `${origin}/x402/signals/verify`,
           },
           intelEndpoints: buildIntelEndpointsMap(origin),
-          trustEndpoints: {
-            trustScore: `${origin}/trust/score`,
-            notaryReceipt: `${origin}/notary/receipt`,
-            notaryChain: `${origin}/notary/chain`,
-          },
+          trustEndpoints: buildTrustEndpointsMap(origin),
           healthUrl: `${origin}/health`,
         });
       }
       if (path === "/trust/score") {
         return handleTrustScoreGet(url, env);
+      }
+      if (path === "/trust/leaderboard") {
+        return handleTrustLeaderboardGet(url, env);
+      }
+      if (path.startsWith("/notary/receipt/")) {
+        return handleNotaryReceiptGet(path.slice("/notary/receipt/".length), env);
       }
       if (path === "/notary/chain") {
         const iqKeys = await getWorkerIqKeys(env);
@@ -12358,6 +12359,13 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
           { "Cache-Control": "no-store" }
         );
       }
+      if (path === "/notary/receipt" && buf.byteLength > MAX_NOTARY_BODY_BYTES) {
+        return jsonResponse(
+          { error: "PAYLOAD_TOO_LARGE", max_bytes: MAX_NOTARY_BODY_BYTES },
+          413,
+          { "Cache-Control": "no-store" }
+        );
+      }
       if (buf.byteLength > MAX_BODY_BYTES) {
         return jsonResponse({ error: "Payload Too Large" }, 413);
       }
@@ -12450,7 +12458,7 @@ async function handleWorkerRequest(request, env = {}, isInternalSubrequest = fal
 
       if (path === "/notary/receipt") {
         const iqKeys = await getWorkerIqKeys(env);
-        return handleNotaryReceiptPost(rawText, env, iqKeys);
+        return handleNotaryReceiptPost(rawText, request, env, iqKeys);
       }
 
       if (path === "/iq/agents/register") {
@@ -13002,15 +13010,28 @@ async function handleVoiceBriefPost(rawText, env, request) {
   );
 }
 
-/* ─── B2A2A2C Behavioral Trust Score & Proof-of-Fulfillment Receipt Notary (v1.9.0) ─── */
+/* ─── B2A2A2C Behavioral Trust Score & Proof-of-Fulfillment Receipt Notary (v1.10.0) ─── */
 const TRUST_SCORE_SCHEMA = "argonmesh.behavioral-trust-score/1";
+const TRUST_LEADERBOARD_SCHEMA = "argonmesh.behavioral-trust-leaderboard/1";
 const FULFILLMENT_RECEIPT_SCHEMA = "argonmesh.fulfillment-receipt/1";
 const TRUST_VALID_VERDICTS = new Set(["FULFILLED", "PARTIAL", "SLA_BREACH", "REFUNDED"]);
+const TRUST_RECEIPT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const TRUST_SHA256_RE = /^(?:sha256:)?[0-9a-f]{64}$/;
 const TRUST_CURRENCY_RE = /^[A-Z0-9_-]{2,16}$/;
 const TRUST_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const TRUST_GENESIS_CHAIN_HASH = "sha256:" + "0".repeat(64);
 const MAX_NOTARY_RECEIPTS_MEM = 5000;
+
+function buildTrustEndpointsMap(origin) {
+  const clean = String(origin || DEFAULT_PUBLIC_BASE_URL).replace(/\/+$/, "");
+  return {
+    trustScore: `${clean}/trust/score`,
+    trustLeaderboard: `${clean}/trust/leaderboard`,
+    notaryReceipt: `${clean}/notary/receipt`,
+    notaryReceiptLookup: `${clean}/notary/receipt/{receipt_id}`,
+    notaryChain: `${clean}/notary/chain`,
+  };
+}
 
 const TRUST_SEED_POSTURES = {
   "a2a-live-node.khoap1220.workers.dev": {
@@ -13032,7 +13053,8 @@ const TRUST_SEED_POSTURES = {
 
 const memTrustChain = [];
 const memTrustReceiptsById = new Map();
-let d1TrustNotarySchemaReady = false;
+const notaryRateLimitMem = new Map();
+const d1TrustNotarySchemaReadySet = new WeakSet();
 
 function normalizeTrustDomain(raw) {
   let s = String(raw || "").trim().toLowerCase();
@@ -13047,8 +13069,67 @@ function isNonNegSafeInt(val) {
   return typeof val === "number" && Number.isInteger(val) && Number.isSafeInteger(val) && val >= 0;
 }
 
+async function computeNotaryIpHash(request) {
+  const ip =
+    String(request?.headers?.get("CF-Connecting-IP") || request?.headers?.get("X-Forwarded-For") || "unknown")
+      .split(",")[0]
+      .trim() || "unknown";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`notary-rl-v1:${ip}`));
+  return Array.from(new Uint8Array(digest))
+    .slice(0, 12)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function consumeNotaryRateLimit(env, ipHash, maxPerHour = MAX_NOTARY_RECEIPTS_PER_IP_HOUR) {
+  const nowDate = new Date();
+  const hourKey = `notary:${ipHash}:${nowDate.toISOString().slice(0, 13)}`;
+  if (env && env.IQ_TELEMETRY_DB) {
+    try {
+      await env.IQ_TELEMETRY_DB.prepare(
+        "CREATE TABLE IF NOT EXISTS notary_rate_limits (rl_key TEXT PRIMARY KEY, hits INTEGER NOT NULL, updated_at TEXT NOT NULL)"
+      ).run();
+      const row = await env.IQ_TELEMETRY_DB.prepare("SELECT hits FROM notary_rate_limits WHERE rl_key = ?")
+        .bind(hourKey)
+        .first();
+      const current = row ? Number(row.hits || 0) : 0;
+      if (current >= maxPerHour) {
+        return { allowed: false, remaining: 0 };
+      }
+      await env.IQ_TELEMETRY_DB.prepare(
+        "INSERT INTO notary_rate_limits (rl_key, hits, updated_at) VALUES (?, 1, ?) ON CONFLICT(rl_key) DO UPDATE SET hits = hits + 1, updated_at = excluded.updated_at"
+      )
+        .bind(hourKey, nowDate.toISOString())
+        .run();
+      return { allowed: true, remaining: Math.max(0, maxPerHour - current - 1) };
+    } catch (_) {
+      // Fall back to in-memory sliding-hour counter if D1 is temporarily unavailable
+    }
+  }
+  const nowMs = Date.now();
+  const cutoffMs = nowMs - 3600 * 1000;
+  const prevHits = (notaryRateLimitMem.get(ipHash) || []).filter((ts) => ts > cutoffMs);
+  if (prevHits.length >= maxPerHour) {
+    notaryRateLimitMem.set(ipHash, prevHits);
+    return { allowed: false, remaining: 0 };
+  }
+  prevHits.push(nowMs);
+  notaryRateLimitMem.set(ipHash, prevHits);
+  if (notaryRateLimitMem.size > 2048) {
+    for (const [k, vals] of notaryRateLimitMem.entries()) {
+      if (!vals.length || vals[vals.length - 1] <= cutoffMs) notaryRateLimitMem.delete(k);
+    }
+    while (notaryRateLimitMem.size > 2048) {
+      const oldestKey = notaryRateLimitMem.keys().next().value;
+      if (oldestKey === undefined) break;
+      notaryRateLimitMem.delete(oldestKey);
+    }
+  }
+  return { allowed: true, remaining: Math.max(0, maxPerHour - prevHits.length) };
+}
+
 async function ensureTrustNotaryD1Schema(env) {
-  if (!env?.IQ_TELEMETRY_DB || d1TrustNotarySchemaReady) return;
+  if (!env?.IQ_TELEMETRY_DB || d1TrustNotarySchemaReadySet.has(env.IQ_TELEMETRY_DB)) return;
   await env.IQ_TELEMETRY_DB.prepare(
     "CREATE TABLE IF NOT EXISTS trust_notary_chain (" +
       "chain_seq INTEGER PRIMARY KEY, " +
@@ -13063,7 +13144,7 @@ async function ensureTrustNotaryD1Schema(env) {
       "notarized_at_utc TEXT NOT NULL, " +
       "receipt_json TEXT NOT NULL)"
   ).run();
-  d1TrustNotarySchemaReady = true;
+  d1TrustNotarySchemaReadySet.add(env.IQ_TELEMETRY_DB);
 }
 
 async function loadTrustNotaryRows(env) {
@@ -13180,22 +13261,144 @@ async function handleTrustScoreGet(url, env) {
   return jsonResponse(computeBehavioralTrustScore(norm, rows), 200, { "Cache-Control": "no-store" });
 }
 
+async function handleTrustLeaderboardGet(url, env) {
+  const rawLimit = url.searchParams.get("limit");
+  let capped = 200;
+  if (rawLimit !== null && rawLimit.trim() !== "") {
+    if (!/^-?\d+$/.test(rawLimit.trim())) {
+      return jsonResponse({ error: "INVALID_LIMIT" }, 400, { "Cache-Control": "no-store" });
+    }
+    capped = Math.max(1, Math.min(200, Number.parseInt(rawLimit.trim(), 10)));
+  }
+  const rows = await loadTrustNotaryRows(env);
+  const chainHead = rows.length > 0 ? String(rows[rows.length - 1].chain_sha256) : TRUST_GENESIS_CHAIN_HASH;
+  const domainSet = new Set(Object.keys(TRUST_SEED_POSTURES));
+  for (const r of rows) {
+    const dom = String(r.seller_domain || "").trim();
+    if (dom) domainSet.add(dom);
+  }
+  const entries = [];
+  for (const domain of domainSet) {
+    const snap = computeBehavioralTrustScore(domain, rows);
+    entries.push({
+      domain: snap.domain,
+      score: snap.score,
+      verdict: snap.verdict,
+      conformance_verified: snap.conformance_verified,
+      conformance_ref: snap.conformance_ref,
+      jws_signed_card: snap.jws_signed_card,
+      verified_receipts: snap.verified_receipts,
+      fulfilled_count: snap.fulfilled_count,
+      sla_breach_count: snap.sla_breach_count,
+      refunded_count: snap.refunded_count,
+      p95_latency_ms: snap.p95_latency_ms,
+      last_notarized_at_utc: snap.last_notarized_at_utc ?? null,
+    });
+  }
+  entries.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.verified_receipts !== a.verified_receipts) return b.verified_receipts - a.verified_receipts;
+    return a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0;
+  });
+  const total = entries.length;
+  const ranked = entries.slice(0, capped).map((item, idx) => ({ rank: idx + 1, ...item }));
+  return jsonResponse(
+    {
+      schema: TRUST_LEADERBOARD_SCHEMA,
+      total_domains: total,
+      chain_head_sha256: chainHead,
+      domains: ranked,
+    },
+    200,
+    { "Cache-Control": "public, max-age=60" }
+  );
+}
+
+async function handleNotaryReceiptGet(rawReceiptId, env) {
+  let receiptId;
+  try {
+    receiptId = decodeURIComponent(String(rawReceiptId || ""));
+  } catch (_) {
+    return jsonResponse({ error: "INVALID_RECEIPT_ID" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (!TRUST_RECEIPT_ID_RE.test(receiptId)) {
+    return jsonResponse({ error: "INVALID_RECEIPT_ID" }, 400, { "Cache-Control": "no-store" });
+  }
+  if (env?.IQ_TELEMETRY_DB) {
+    try {
+      await ensureTrustNotaryD1Schema(env);
+      const row = await env.IQ_TELEMETRY_DB.prepare(
+        "SELECT chain_seq, prev_chain_sha256, receipt_sha256, chain_sha256, " +
+          "notary_kid, notarized_at_utc, receipt_json " +
+          "FROM trust_notary_chain WHERE receipt_id = ? LIMIT 1"
+      )
+        .bind(receiptId)
+        .first();
+      if (!row) {
+        return jsonResponse({ error: "RECEIPT_NOT_FOUND", receipt_id: receiptId }, 404, {
+          "Cache-Control": "no-store",
+        });
+      }
+      return jsonResponse(
+        {
+          receipt: JSON.parse(String(row.receipt_json)),
+          notary_seal: {
+            chain_seq: Number(row.chain_seq),
+            prev_chain_sha256: String(row.prev_chain_sha256),
+            receipt_sha256: String(row.receipt_sha256),
+            chain_sha256: String(row.chain_sha256),
+            notary_kid: String(row.notary_kid),
+            notarized_at_utc: String(row.notarized_at_utc),
+          },
+        },
+        200,
+        { "Cache-Control": "public, max-age=300" }
+      );
+    } catch (_) {
+      // Fall back to in-memory store if D1 is unavailable
+    }
+  }
+  const found = memTrustReceiptsById.get(receiptId);
+  if (!found) {
+    return jsonResponse({ error: "RECEIPT_NOT_FOUND", receipt_id: receiptId }, 404, {
+      "Cache-Control": "no-store",
+    });
+  }
+  return jsonResponse(
+    {
+      receipt: found.receipt,
+      notary_seal: found.notary_seal,
+    },
+    200,
+    { "Cache-Control": "public, max-age=300" }
+  );
+}
+
 async function handleNotaryChainGet(env, iqKeys) {
+  const keyPersistence = iqKeys.isEphemeral ? "ephemeral_dev" : "configured_secret";
   const rows = await loadTrustNotaryRows(env);
   let prev = TRUST_GENESIS_CHAIN_HASH;
   for (let i = 0; i < rows.length; i++) {
     const seq = i + 1;
     const entry = rows[i];
     if (Number(entry.chain_seq) !== seq || String(entry.prev_chain_sha256) !== prev) {
-      return jsonResponse({ chain_valid: false, length: rows.length, broken_at_seq: seq }, 200, {
-        "Cache-Control": "no-store",
-      });
+      return jsonResponse(
+        { chain_valid: false, length: rows.length, broken_at_seq: seq, notaryKeyPersistence: keyPersistence },
+        200,
+        {
+          "Cache-Control": "no-store",
+        }
+      );
     }
     const expected = "sha256:" + (await sha256Hex(`${seq}|${prev}|${entry.receipt_sha256}`));
     if (String(entry.chain_sha256) !== expected) {
-      return jsonResponse({ chain_valid: false, length: rows.length, broken_at_seq: seq }, 200, {
-        "Cache-Control": "no-store",
-      });
+      return jsonResponse(
+        { chain_valid: false, length: rows.length, broken_at_seq: seq, notaryKeyPersistence: keyPersistence },
+        200,
+        {
+          "Cache-Control": "no-store",
+        }
+      );
     }
     prev = expected;
   }
@@ -13205,6 +13408,7 @@ async function handleNotaryChainGet(env, iqKeys) {
       length: rows.length,
       head_sha256: prev,
       notary_kid: iqKeys.kid,
+      notaryKeyPersistence: keyPersistence,
     },
     200,
     { "Cache-Control": "no-store" }
@@ -13227,12 +13431,25 @@ async function signFulfillmentReceiptEd25519(unsignedDoc, iqKeys) {
   };
 }
 
-async function handleNotaryReceiptPost(rawText, env, iqKeys) {
+async function handleNotaryReceiptPost(rawText, request, env, iqKeys) {
+  const ipHash = await computeNotaryIpHash(request);
+  const rl = await consumeNotaryRateLimit(env, ipHash, MAX_NOTARY_RECEIPTS_PER_IP_HOUR);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: "NOTARY_RATE_LIMITED", limit_per_hour: MAX_NOTARY_RECEIPTS_PER_IP_HOUR },
+      429,
+      { "Cache-Control": "no-store", "Retry-After": "3600" }
+    );
+  }
   let payload;
   try {
     payload = strictJsonLoads(rawText);
   } catch (err) {
-    return jsonResponse({ error: "INVALID_JSON", detail: err.message }, 400, { "Cache-Control": "no-store" });
+    return jsonResponse(
+      { error: "INVALID_JSON", code: err.code || "JSON_PARSE_ERROR", detail: err.message },
+      400,
+      { "Cache-Control": "no-store" }
+    );
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return jsonResponse({ error: "RECEIPT_PAYLOAD_NOT_OBJECT" }, 400, { "Cache-Control": "no-store" });
@@ -13251,7 +13468,7 @@ async function handleNotaryReceiptPost(rawText, env, iqKeys) {
   const slaLatencyMs = payload.sla_latency_ms;
   const quoteId = String(payload.quote_id || "").trim();
 
-  if (!receiptId || receiptId.length > 128) {
+  if (!TRUST_RECEIPT_ID_RE.test(receiptId)) {
     return jsonResponse({ error: "INVALID_RECEIPT_ID" }, 400, { "Cache-Control": "no-store" });
   }
   if (!sellerAgent || !buyerAgent || !paymentRef) {
@@ -13286,7 +13503,9 @@ async function handleNotaryReceiptPost(rawText, env, iqKeys) {
   }
 
   const rows = await loadTrustNotaryRows(env);
-  const existing = rows.find((r) => String(r.receipt_id) === receiptId) || memTrustReceiptsById.get(receiptId);
+  const existing =
+    rows.find((r) => String(r.receipt_id) === receiptId) ||
+    (!env?.IQ_TELEMETRY_DB ? memTrustReceiptsById.get(receiptId) : null);
   if (existing) {
     const existingSeal = existing.notary_seal || {
       chain_seq: Number(existing.chain_seq),

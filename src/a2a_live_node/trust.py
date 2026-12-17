@@ -20,17 +20,40 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+import time
 from typing import Any
+from urllib.parse import unquote
 
+from .constants import DEFAULT_PUBLIC_BASE_URL, MAX_NOTARY_BODY_BYTES, MAX_NOTARY_RECEIPTS_PER_IP_HOUR
 from .jcs_jws import b64url_encode, ed25519_sign, jcs_canonicalize
 
 FULFILLMENT_RECEIPT_SCHEMA = "argonmesh.fulfillment-receipt/1"
 TRUST_SCORE_SCHEMA = "argonmesh.behavioral-trust-score/1"
+TRUST_LEADERBOARD_SCHEMA = "argonmesh.behavioral-trust-leaderboard/1"
 VALID_VERDICTS: frozenset[str] = frozenset({"FULFILLED", "PARTIAL", "SLA_BREACH", "REFUNDED"})
+_RECEIPT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _SHA256_RE = re.compile(r"^(?:sha256:)?[0-9a-f]{64}$")
 _CURRENCY_RE = re.compile(r"^[A-Z0-9_-]{2,16}$")
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 _GENESIS_CHAIN_HASH = "sha256:" + ("0" * 64)
+_RATE_LIMIT_WINDOW_SECONDS = 3600.0
+_MAX_RATE_LIMIT_KEYS = 2048
+
+
+def build_trust_endpoints_map(origin: str) -> dict[str, str]:
+    clean = (origin or DEFAULT_PUBLIC_BASE_URL).rstrip("/")
+    return {
+        "trustScore": f"{clean}/trust/score",
+        "trustLeaderboard": f"{clean}/trust/leaderboard",
+        "notaryReceipt": f"{clean}/notary/receipt",
+        "notaryReceiptLookup": f"{clean}/notary/receipt/{{receipt_id}}",
+        "notaryChain": f"{clean}/notary/chain",
+    }
+
+
+def compute_notary_client_key_hash(raw_ip: str) -> str:
+    ip = (raw_ip or "unknown").split(",", 1)[0].strip() or "unknown"
+    return hashlib.sha256(f"notary-rl-v1:{ip}".encode("utf-8")).hexdigest()[:24]
 
 
 def normalize_domain(raw: str) -> str | None:
@@ -70,12 +93,17 @@ class BehavioralTrustNotary:
         signing_seed32: bytes,
         signing_kid: str,
         max_receipts: int = 5000,
+        max_receipts_per_ip_hour: int = MAX_NOTARY_RECEIPTS_PER_IP_HOUR,
+        key_persistence: str = "configured_secret",
         sqlite_path: str | Path | None = None,
     ) -> None:
         self._seed32 = bytes(signing_seed32)
         self._kid = str(signing_kid)
         self._max_receipts = max(64, int(max_receipts))
+        self._max_receipts_per_ip_hour = max(1, int(max_receipts_per_ip_hour))
+        self._key_persistence = "ephemeral_dev" if key_persistence == "ephemeral_dev" else "configured_secret"
         self._lock = threading.Lock()
+        self._rate_hits_by_hash: dict[str, deque[float]] = {}
         self._domains: dict[str, _DomainTrustRecord] = {
             # Seed verified self-node posture (x402-conformance 10/10 Maintainer-verified live #294 + Ed25519 signed card)
             "a2a-live-node.khoap1220.workers.dev": _DomainTrustRecord(
@@ -249,12 +277,130 @@ class BehavioralTrustNotary:
             "chain_head_sha256": self._chain_head,
         }
 
+    @property
+    def key_persistence(self) -> str:
+        return self._key_persistence
+
+    @property
+    def max_receipts_per_ip_hour(self) -> int:
+        return self._max_receipts_per_ip_hour
+
+    def consume_rate_limit(
+        self,
+        client_ip_or_headers: str | dict[str, str] | None,
+        *,
+        now_ts: float | None = None,
+    ) -> tuple[bool, int]:
+        """Sliding-hour per-client rate limiter keying strictly on SHA-256 prefix (zero raw IP stored)."""
+        raw_ip = "unknown"
+        if isinstance(client_ip_or_headers, dict):
+            norm = {str(k).lower(): str(v) for k, v in client_ip_or_headers.items()}
+            raw_ip = norm.get("cf-connecting-ip") or norm.get("x-forwarded-for") or "unknown"
+        elif isinstance(client_ip_or_headers, str) and client_ip_or_headers.strip():
+            raw_ip = client_ip_or_headers
+        ip_hash = compute_notary_client_key_hash(raw_ip)
+        now = float(time.time() if now_ts is None else now_ts)
+        cutoff = now - _RATE_LIMIT_WINDOW_SECONDS
+        with self._lock:
+            dq = self._rate_hits_by_hash.get(ip_hash)
+            if dq is None:
+                dq = deque()
+                self._rate_hits_by_hash[ip_hash] = dq
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= self._max_receipts_per_ip_hour:
+                return False, 0
+            dq.append(now)
+            if len(self._rate_hits_by_hash) > _MAX_RATE_LIMIT_KEYS:
+                stale = [
+                    k for k, vals in self._rate_hits_by_hash.items()
+                    if not vals or vals[-1] <= cutoff
+                ]
+                for k in stale:
+                    self._rate_hits_by_hash.pop(k, None)
+                while len(self._rate_hits_by_hash) > _MAX_RATE_LIMIT_KEYS:
+                    oldest_k = next(iter(self._rate_hits_by_hash))
+                    self._rate_hits_by_hash.pop(oldest_k, None)
+            remaining = max(0, self._max_receipts_per_ip_hour - len(dq))
+            return True, remaining
+
     def get_trust_score(self, raw_domain: str) -> tuple[int, dict[str, Any]]:
         norm = normalize_domain(raw_domain)
         if not norm:
             return 400, {"error": "INVALID_DOMAIN", "detail": "Provide a valid public hostname in ?domain=<host>"}
         with self._lock:
             return 200, self._compute_score_locked(norm)
+
+    def get_trust_leaderboard(self, *, limit: int | None = None) -> dict[str, Any]:
+        """Return zero-PII ranked list of all known & notarized domains sorted by (-score, -verified_receipts, domain)."""
+        with self._lock:
+            entries: list[dict[str, Any]] = []
+            for domain in self._domains:
+                snap = self._compute_score_locked(domain)
+                entries.append(
+                    {
+                        "domain": snap["domain"],
+                        "score": snap["score"],
+                        "verdict": snap["verdict"],
+                        "conformance_verified": snap["conformance_verified"],
+                        "conformance_ref": snap["conformance_ref"],
+                        "jws_signed_card": snap["jws_signed_card"],
+                        "verified_receipts": snap["verified_receipts"],
+                        "fulfilled_count": snap["fulfilled_count"],
+                        "sla_breach_count": snap["sla_breach_count"],
+                        "refunded_count": snap["refunded_count"],
+                        "p95_latency_ms": snap["p95_latency_ms"],
+                        "last_notarized_at_utc": snap.get("last_notarized_at_utc"),
+                    }
+                )
+            entries.sort(key=lambda item: (-int(item["score"]), -int(item["verified_receipts"]), str(item["domain"])))
+            total = len(entries)
+            capped = max(1, min(200, int(limit))) if limit is not None else 200
+            ranked = [{"rank": idx, **item} for idx, item in enumerate(entries[:capped], start=1)]
+            return {
+                "schema": TRUST_LEADERBOARD_SCHEMA,
+                "total_domains": total,
+                "chain_head_sha256": self._chain_head,
+                "domains": ranked,
+            }
+
+    def get_receipt(self, raw_receipt_id: str) -> tuple[int, dict[str, Any]]:
+        """Safely validate receipt_id and retrieve stored signed receipt + notary_seal."""
+        receipt_id = unquote(str(raw_receipt_id or ""))
+        if not _RECEIPT_ID_RE.fullmatch(receipt_id):
+            return 400, {"error": "INVALID_RECEIPT_ID"}
+        with self._lock:
+            entry = self._receipts_by_id.get(receipt_id)
+            if entry is None and self._conn is not None:
+                row = self._conn.execute(
+                    """
+                    SELECT chain_seq, prev_chain_sha256, receipt_sha256, chain_sha256,
+                           notary_kid, notarized_at_utc, receipt_json
+                    FROM trust_notary_chain
+                    WHERE receipt_id = ?
+                    LIMIT 1
+                    """,
+                    (receipt_id,),
+                ).fetchone()
+                if row is not None:
+                    seq, prev_h, r_sha, c_sha, kid, ts, r_json = row
+                    entry = {
+                        "receipt": json.loads(str(r_json)),
+                        "notary_seal": {
+                            "chain_seq": int(seq),
+                            "prev_chain_sha256": str(prev_h),
+                            "receipt_sha256": str(r_sha),
+                            "chain_sha256": str(c_sha),
+                            "notary_kid": str(kid),
+                            "notarized_at_utc": str(ts),
+                        },
+                    }
+            if entry is None:
+                return 404, {"error": "RECEIPT_NOT_FOUND", "receipt_id": receipt_id}
+            return 200, {
+                "receipt": dict(entry["receipt"]),
+                "notary_seal": dict(entry["notary_seal"]),
+            }
 
     def _sign_receipt_ed25519(self, unsigned_doc: dict[str, Any]) -> dict[str, Any]:
         header = {"alg": "EdDSA", "kid": self._kid, "typ": FULFILLMENT_RECEIPT_SCHEMA}
@@ -287,7 +433,7 @@ class BehavioralTrustNotary:
         sla_latency_ms = payload.get("sla_latency_ms")
         quote_id = str(payload.get("quote_id") or "").strip() or None
 
-        if not receipt_id or len(receipt_id) > 128:
+        if not _RECEIPT_ID_RE.fullmatch(receipt_id):
             return 400, {"error": "INVALID_RECEIPT_ID"}
         if not seller_agent or not buyer_agent or not payment_ref:
             return 400, {"error": "MISSING_REQUIRED_AGENT_OR_PAYMENT_FIELDS"}
@@ -407,16 +553,27 @@ class BehavioralTrustNotary:
             prev = _GENESIS_CHAIN_HASH
             for idx, entry in enumerate(self._chain, start=1):
                 if entry["chain_seq"] != idx or entry["prev_chain_sha256"] != prev:
-                    return {"chain_valid": False, "length": len(self._chain), "broken_at_seq": idx}
+                    return {
+                        "chain_valid": False,
+                        "length": len(self._chain),
+                        "broken_at_seq": idx,
+                        "notaryKeyPersistence": self._key_persistence,
+                    }
                 expected = "sha256:" + hashlib.sha256(
                     f"{idx}|{prev}|{entry['receipt_sha256']}".encode("utf-8")
                 ).hexdigest()
                 if entry["chain_sha256"] != expected:
-                    return {"chain_valid": False, "length": len(self._chain), "broken_at_seq": idx}
+                    return {
+                        "chain_valid": False,
+                        "length": len(self._chain),
+                        "broken_at_seq": idx,
+                        "notaryKeyPersistence": self._key_persistence,
+                    }
                 prev = expected
             return {
                 "chain_valid": True,
                 "length": len(self._chain),
                 "head_sha256": self._chain_head,
                 "notary_kid": self._kid,
+                "notaryKeyPersistence": self._key_persistence,
             }

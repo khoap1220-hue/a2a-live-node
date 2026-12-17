@@ -257,7 +257,7 @@ def test_http_discovery_endpoints_and_registry_strict_conformance(live_http_serv
     card_v03 = json.loads(raw_v03)
     assert card_v03["protocolVersion"] == "0.3.0"
     assert card_v03["preferredTransport"] == "JSONRPC"
-    assert card_v03["version"] == NODE_VERSION == "1.9.0"
+    assert card_v03["version"] == NODE_VERSION == "1.10.0"
     assert any(s["id"] == "nomad-zero-fee-intel-network" for s in card_v03["skills"])
 
 
@@ -1081,7 +1081,7 @@ def _solve_iq_option_blackbox(question: dict[str, Any]) -> str:
 
 
 def test_v120_jwks_preserves_v1_and_publishes_v2_key(live_http_server: str) -> None:
-    assert NODE_VERSION == "1.9.0"
+    assert NODE_VERSION == "1.10.0"
     st, hdrs, raw = _http_req(f"{live_http_server}/.well-known/jwks.json")
     assert st == 200
     assert hdrs["access-control-allow-origin"] == "*"
@@ -2256,7 +2256,7 @@ def test_v130_x402_bazaar_discovery_schema_and_erc8021_builder_code(live_http_se
     assert "max-age=300" in hdr_cat["cache-control"]
     cat_doc = strict_json_loads(raw_cat)
     assert cat_doc["x402Version"] == 2
-    assert cat_doc["nodeVersion"] == "1.9.0"
+    assert cat_doc["nodeVersion"] == "1.10.0"
     assert cat_doc["baseBuilderCode"] == X402_BASE_BUILDER_CODE
     assert cat_doc["erc8021SuffixHex"] == X402_ERC8021_SUFFIX_HEX
     assert len(cat_doc["items"]) == 3
@@ -2455,7 +2455,7 @@ def test_v140_zero_pii_geo_telemetry_summary_and_health_http(tmp_path: Path) -> 
 
         sum_doc = strict_json_loads(raw_sum)
         assert sum_doc["zero_pii"] is True
-        assert sum_doc["node_version"] == "1.9.0"
+        assert sum_doc["node_version"] == "1.10.0"
         assert sum_doc["country_breakdown"]["VN"] == 2
         assert sum_doc["country_breakdown"]["DE"] == 1
         assert sum_doc["country_breakdown"]["GB"] == 1
@@ -2487,8 +2487,8 @@ def test_v140_zero_pii_geo_telemetry_summary_and_health_http(tmp_path: Path) -> 
         for forbidden_pii in ("203.0.113.77", "198.51.100.42", "Ho Chi Minh City", "700000"):
             assert forbidden_pii not in h_txt
         h_doc = strict_json_loads(raw_h)
-        assert h_doc["version"] == "1.9.0"
-        assert h_doc["nodeVersion"] == "1.9.0"
+        assert h_doc["version"] == "1.10.0"
+        assert h_doc["nodeVersion"] == "1.10.0"
         assert h_doc["zero_pii"] is True
         assert h_doc["country_breakdown"] == sum_doc["country_breakdown"]
         assert h_doc["region_breakdown"] == sum_doc["region_breakdown"]
@@ -2623,11 +2623,11 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
     fb_doc = strict_json_loads(json.dumps(out["fbDoc"]))
 
     assert sum_doc["zero_pii"] is True
-    assert sum_doc["node_version"] == "1.9.0"
+    assert sum_doc["node_version"] == "1.10.0"
     assert sum_doc["country_breakdown"] == {"DE": 1, "SG": 1, "US": 1, "VN": 1}
     assert sum_doc["region_breakdown"] == {"EU": 1, "APAC": 2, "NA": 1, "LATAM": 0, "MEA": 0, "OTHER": 0}
     assert sum_doc["non_us_share_pct"] == 75
-    assert health_doc["nodeVersion"] == "1.9.0"
+    assert health_doc["nodeVersion"] == "1.10.0"
     assert health_doc["country_breakdown"] == sum_doc["country_breakdown"]
     assert health_doc["region_breakdown"] == sum_doc["region_breakdown"]
     assert health_doc["non_us_share_pct"] == 75
@@ -2742,7 +2742,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
 
     assert verify_agent_card_jws(card, jwks)["verified"] is True
     assert feed["schemaVersion"] == "a2a-signal-feed/v1.0"
-    assert feed["nodeVersion"] == "1.9.0"
+    assert feed["nodeVersion"] == "1.10.0"
     assert feed["generatedAt"].endswith(":00Z")
     assert feed["provider"] == {
         "name": "Khoa Phan Engineering",
@@ -3146,7 +3146,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
 
     inbox_doc = strict_json_loads(json.dumps(out["inboxDoc"]))
     assert inbox_doc["ok"] is True
-    assert inbox_doc["nodeVersion"] == "1.9.0"
+    assert inbox_doc["nodeVersion"] == "1.10.0"
     assert inbox_doc["totalSignals"] == 2
     assert len(inbox_doc["recentSignals"]) == 2
     rec_rfq = inbox_doc["recentSignals"][1]
@@ -4303,7 +4303,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
 
     assert out["doc402"] == py_402
     assert "x402-signal-forensics-verify" in out["feed"]["liveCapabilities"]
-    assert out["feed"]["nodeVersion"] == "1.9.0"
+    assert out["feed"]["nodeVersion"] == "1.10.0"
 
     trap_att = strict_json_loads(json.dumps(out["trapDoc"]["attestation"]))
     clean_att = strict_json_loads(json.dumps(out["cleanDoc"]["attestation"]))
@@ -4625,7 +4625,7 @@ def test_v170_surface_a_well_known_x402_and_openapi_310(live_http_server: str) -
     assert "max-age=300" in hdr_oa["cache-control"]
     oa = strict_json_loads(raw_oa)
     assert oa["openapi"] == "3.1.0"
-    assert oa["info"]["version"] == "1.9.0"
+    assert oa["info"]["version"] == "1.10.0"
     paths = oa["paths"]
     for required_path in (
         "/a2a",
@@ -4675,7 +4675,7 @@ def test_v170_surface_b_did_web_wba_and_oasf_v110(live_http_server: str) -> None
     assert st_oasf == 200
     oasf_doc = strict_json_loads(raw_oasf)
     assert oasf_doc["schema_version"] == "1.1.0"
-    assert oasf_doc["version"] == "1.9.0"
+    assert oasf_doc["version"] == "1.10.0"
     a2a_mod = oasf_doc["modules"]["a2a"]
     assert a2a_mod["protocol_version"] == "1.0.1"
     assert a2a_mod["artifact"]["name"].startswith("Khoa Phan")
@@ -5266,7 +5266,7 @@ def test_v180_python_nomad_join_dlp_s4_and_hmac_update(tmp_path: Path) -> None:
         st_root, _, raw_root = _http_req(f"{base}/")
         assert st_root == 200
         root_doc = json.loads(raw_root)
-        assert root_doc["version"] == "1.9.0"
+        assert root_doc["version"] == "1.10.0"
         assert set(root_doc["intelEndpoints"].keys()) == {
             "join",
             "sightings",
@@ -5625,7 +5625,7 @@ import worker, {{
 }} from {json.dumps(worker_url)};
 
 resetNomadIntelMemory();
-if (NODE_VERSION !== "1.9.0") throw new Error("Expected NODE_VERSION 1.9.0, got " + NODE_VERSION);
+if (NODE_VERSION !== "1.10.0") throw new Error("Expected NODE_VERSION 1.10.0, got " + NODE_VERSION);
 if (DAILY_FREE_NEURON_CAP !== 7000) throw new Error("Expected DAILY_FREE_NEURON_CAP 7000");
 
 const base = {json.dumps(origin)};
@@ -5816,7 +5816,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
     py_iq_keys = build_iq_runtime_keys(bytes.fromhex(shared_seed_hex))
     assert out["joinRes"]["nomadToken"] == mint_nomad_token(py_iq_keys, out["joinRes"]["nomadId"])
 
-    assert out["rootDoc"]["version"] == "1.9.0"
+    assert out["rootDoc"]["version"] == "1.10.0"
     assert "bootstrapScouts" in out["rootDoc"]["intelEndpoints"]
     assert out["cardV1Version"] == "1.7.2"
     assert "nomad-zero-fee-intel-network" in out["cardV03Skills"]

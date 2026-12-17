@@ -12,7 +12,7 @@ NODE_DESCRIPTION = (
     "and x402 v2 Base Mainnet USDC micropayment security attestations. Operated via 100% written "
     "asynchronous engineering workflows (GitHub Specs/PRs and email — zero live meetings)."
 )
-NODE_VERSION = "1.9.0"
+NODE_VERSION = "1.10.0"
 UNIFIED_CARD_VERSION = "1.7.2"
 PROTOCOL_VERSION_V1 = "1.0"
 PROTOCOL_VERSION_V03 = "0.3.0"
@@ -43,6 +43,8 @@ X402_SIGNAL_VERIFY_DESCRIPTION = (
     "6-Gate A2A & Bounty Signal Forensic Verification (Fake-Escrow, Scam, CLA & Swarm Check)"
 )
 MAX_SIGNAL_VERIFY_BODY_BYTES = 16_384
+MAX_NOTARY_BODY_BYTES = 16_384
+MAX_NOTARY_RECEIPTS_PER_IP_HOUR = 30
 
 SIGNAL_LIVE_CAPABILITIES: list[str] = [
     "a2a-v1.0-jsonrpc",

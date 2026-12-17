@@ -23,6 +23,7 @@ from .constants import (
     LIVE_NODE_SIGNING_KID,
     MAX_LEADERBOARD_ENTRIES,
     MAX_LRU_TASKS,
+    MAX_NOTARY_RECEIPTS_PER_IP_HOUR,
     MAX_RECENT_TELEMETRY,
     NODE_DESCRIPTION,
     NODE_NAME,
@@ -86,7 +87,7 @@ from .nomad_intel import (
     run_founding_scouts_sweep,
 )
 from .skills import dispatch_skill_execution
-from .trust import BehavioralTrustNotary
+from .trust import BehavioralTrustNotary, build_trust_endpoints_map
 from .x402 import (
     ReplayNonceWAL,
     build_x402_bazaar_catalog,
@@ -544,6 +545,7 @@ class A2ALiveNodeEngine:
         iq_signing_seed32: bytes | None = None,
         nonce_sqlite_path: str | Path | None = None,
         telemetry_sqlite_path: str | Path | None = None,
+        max_notary_receipts_per_ip_hour: int | None = None,
     ) -> None:
         self.public_base_url = public_base_url.rstrip("/")
         self.task_store = TaskStore(max_tasks=max_tasks)
@@ -567,9 +569,16 @@ class A2ALiveNodeEngine:
             if len(raw_hex) == 64:
                 eff_iq_seed = bytes.fromhex(raw_hex)
         self._iq_keys = build_iq_runtime_keys(eff_iq_seed)
+        eff_notary_rl = (
+            max_notary_receipts_per_ip_hour
+            if max_notary_receipts_per_ip_hour is not None
+            else MAX_NOTARY_RECEIPTS_PER_IP_HOUR
+        )
         self.trust_notary = BehavioralTrustNotary(
             signing_seed32=self._iq_keys.seed32,
             signing_kid=self._iq_keys.kid,
+            max_receipts_per_ip_hour=eff_notary_rl,
+            key_persistence="ephemeral_dev" if self._iq_keys.is_ephemeral else "configured_secret",
             sqlite_path=eff_telemetry_path,
         )
 
@@ -634,6 +643,7 @@ class A2ALiveNodeEngine:
             "maxLruTasks": MAX_LRU_TASKS,
             "consumedX402Nonces": self.nonce_ledger.size,
             "iqSigningKid": self._iq_keys.kid,
+            "notaryKeyPersistence": self.trust_notary.key_persistence,
             "iqTelemetryBackend": self.telemetry_store.storage_backend,
             "country_breakdown": geo["country_breakdown"],
             "region_breakdown": geo["region_breakdown"],
@@ -665,6 +675,7 @@ class A2ALiveNodeEngine:
                 "openApiJson": f"{origin}/openapi.json",
             },
             "intelEndpoints": build_intel_endpoints_map(origin),
+            "trustEndpoints": build_trust_endpoints_map(origin),
             "x402": {
                 "endpoint": f"{origin}/x402/audit",
                 "signalsVerifyEndpoint": f"{origin}/x402/signals/verify",

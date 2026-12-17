@@ -11,15 +11,18 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .constants import DEFAULT_PUBLIC_BASE_URL, MAX_REQUEST_BODY_BYTES, NODE_NAME, NODE_VERSION
+from .constants import DEFAULT_PUBLIC_BASE_URL, MAX_NOTARY_BODY_BYTES, MAX_REQUEST_BODY_BYTES, NODE_NAME, NODE_VERSION
+from .jcs_jws import StrictJsonError, strict_json_loads
 from .nomad_intel import build_intel_endpoints_map
 from .protocol import A2ALiveNodeEngine
+from .trust import build_trust_endpoints_map
 
 CORS_HEADERS: dict[str, str] = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, If-None-Match, A2A-Version, X-A2A-Extensions, X-A2A-Tenant, X-A2A-Federation, PAYMENT-SIGNATURE, X-PAYMENT",
     "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, A2A-Version, ETag",
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "X-Content-Type-Options": "nosniff",
 }
 
@@ -45,6 +48,7 @@ def create_http_server(
     public_base_url: str | None = None,
     engine: A2ALiveNodeEngine | None = None,
     telemetry_sqlite_path: str | Path | None = None,
+    max_notary_receipts_per_ip_hour: int | None = None,
 ) -> ThreadingHTTPServer:
     """Create a thread-pooled HTTP server bound to `(host, port)`."""
     configured_base = (public_base_url or os.environ.get("A2A_PUBLIC_BASE_URL") or "").strip() or None
@@ -59,6 +63,7 @@ def create_http_server(
         signing_seed32=seed32,
         iq_signing_seed32=iq_seed32,
         telemetry_sqlite_path=eff_telemetry_path,
+        max_notary_receipts_per_ip_hour=max_notary_receipts_per_ip_hour,
     )
 
     class A2ARequestHandler(BaseHTTPRequestHandler):
@@ -227,6 +232,7 @@ def create_http_server(
                         "openApiJson": f"{origin}/openapi.json",
                     },
                     "intelEndpoints": build_intel_endpoints_map(origin),
+                    "trustEndpoints": build_trust_endpoints_map(origin),
                     "healthUrl": f"{origin}/health",
                 }
                 body = json.dumps(info, ensure_ascii=False, indent=2).encode("utf-8")
@@ -313,6 +319,34 @@ def create_http_server(
                 self._send_bytes(status, "application/json; charset=utf-8", body, {"Cache-Control": "no-store"})
                 return
 
+            if path == "/trust/leaderboard":
+                qs = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                raw_limit = (qs.get("limit") or [None])[0]
+                parsed_limit: int | None = None
+                if raw_limit is not None and raw_limit.strip():
+                    try:
+                        parsed_limit = int(raw_limit.strip())
+                    except ValueError:
+                        self._send_bytes(
+                            400,
+                            "application/json; charset=utf-8",
+                            b'{"error":"INVALID_LIMIT"}',
+                            {"Cache-Control": "no-store"},
+                        )
+                        return
+                payload = node_engine.trust_notary.get_trust_leaderboard(limit=parsed_limit)
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(200, "application/json; charset=utf-8", body, {"Cache-Control": "public, max-age=60"})
+                return
+
+            if path.startswith("/notary/receipt/"):
+                raw_rid = path[len("/notary/receipt/") :]
+                status, payload = node_engine.trust_notary.get_receipt(raw_rid)
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                cache_ctl = "public, max-age=300" if status == 200 else "no-store"
+                self._send_bytes(status, "application/json; charset=utf-8", body, {"Cache-Control": cache_ctl})
+                return
+
             if path == "/notary/chain":
                 payload = node_engine.trust_notary.verify_chain_integrity()
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -359,6 +393,26 @@ def create_http_server(
             path = urlsplit(self.path).path or "/"
             hdrs = self._header_dict()
             origin = _infer_request_origin(hdrs, configured_base)
+            if path == "/notary/receipt":
+                raw_len = self.headers.get("Content-Length")
+                if raw_len is not None:
+                    try:
+                        clen = int(raw_len)
+                    except ValueError:
+                        self._send_bytes(
+                            400,
+                            "application/json; charset=utf-8",
+                            b'{"error":"Invalid Content-Length"}',
+                            {"Cache-Control": "no-store"},
+                        )
+                        return
+                    if clen < 0 or clen > MAX_NOTARY_BODY_BYTES:
+                        err_body = json.dumps(
+                            {"error": "PAYLOAD_TOO_LARGE", "max_bytes": MAX_NOTARY_BODY_BYTES},
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                        self._send_bytes(413, "application/json; charset=utf-8", err_body, {"Cache-Control": "no-store"})
+                        return
             raw_body = self._read_bounded_body()
             if raw_body is None:
                 return
@@ -394,10 +448,43 @@ def create_http_server(
                 return
 
             if path == "/notary/receipt":
+                if len(raw_body) > MAX_NOTARY_BODY_BYTES:
+                    err_body = json.dumps(
+                        {"error": "PAYLOAD_TOO_LARGE", "max_bytes": MAX_NOTARY_BODY_BYTES},
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    self._send_bytes(413, "application/json; charset=utf-8", err_body, {"Cache-Control": "no-store"})
+                    return
+                norm_hdrs = {k.lower(): v for k, v in hdrs.items()}
+                client_ip = (
+                    norm_hdrs.get("cf-connecting-ip")
+                    or norm_hdrs.get("x-forwarded-for")
+                    or (self.client_address[0] if self.client_address else "unknown")
+                )
+                allowed, _ = node_engine.trust_notary.consume_rate_limit(client_ip)
+                if not allowed:
+                    rl_body = json.dumps(
+                        {
+                            "error": "NOTARY_RATE_LIMITED",
+                            "limit_per_hour": node_engine.trust_notary.max_receipts_per_ip_hour,
+                        },
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    self._send_bytes(
+                        429,
+                        "application/json; charset=utf-8",
+                        rl_body,
+                        {"Cache-Control": "no-store", "Retry-After": "3600"},
+                    )
+                    return
                 try:
-                    req_doc = json.loads(raw_body.decode("utf-8")) if raw_body else {}
-                except Exception:
-                    self._send_bytes(400, "application/json; charset=utf-8", b'{"error":"INVALID_JSON"}')
+                    req_doc = strict_json_loads(raw_body)
+                except StrictJsonError as exc:
+                    err_body = json.dumps(
+                        {"error": "INVALID_JSON", "code": exc.code, "detail": str(exc)},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    self._send_bytes(400, "application/json; charset=utf-8", err_body, {"Cache-Control": "no-store"})
                     return
                 status, payload = node_engine.trust_notary.notarize_receipt(req_doc)
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
