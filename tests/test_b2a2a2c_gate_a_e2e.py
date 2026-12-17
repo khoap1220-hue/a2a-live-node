@@ -38,26 +38,33 @@ if len(_PARENTS) > 3:
 
 from a2a_live_node.constants import (
     BASE_MAINNET_CAIP2,
+    BASE_SEPOLIA_CAIP2,
+    BASE_SEPOLIA_USDC_CONTRACT,
     BASE_USDC_CONTRACT,
     MAX_NOTARY_BODY_BYTES,
     MAX_NOTARY_RECEIPTS_PER_IP_HOUR,
     NODE_VERSION,
+    X402_AUDIT_PRICE_STR,
     X402_PAY_TO_ADDRESS,
 )
 from a2a_live_node.protocol import A2ALiveNodeEngine
 from a2a_live_node.server import create_http_server
-from a2a_live_node.x402 import SECP256K1_HALF_N
+from a2a_live_node.x402 import SECP256K1_HALF_N, build_x402_testnet_payment_required_response
 
 try:
+    from argonmesh_gate.cli import main as gate_cli_main
     from argonmesh_gate.receipts import compute_payload_sha256, verify_fulfillment_receipt
+    from argonmesh_gate.x402_prober import probe_x402_endpoint
     from argonmesh_proxy.mandate import BuyerMandatePolicy, MandateFirewall, SellerMandatePolicy
     from argonmesh_proxy.policy import PolicyConfig
     from argonmesh_proxy.server import ArgonMeshProxyServer
     HAS_SIBLING_STACK = True
 except ImportError:
     HAS_SIBLING_STACK = False
+    gate_cli_main = None  # type: ignore[assignment]
     compute_payload_sha256 = None  # type: ignore[assignment]
     verify_fulfillment_receipt = None  # type: ignore[assignment]
+    probe_x402_endpoint = None  # type: ignore[assignment]
     BuyerMandatePolicy = MandateFirewall = SellerMandatePolicy = PolicyConfig = ArgonMeshProxyServer = None  # type: ignore[assignment]
 
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -929,3 +936,209 @@ def test_cloudflare_worker_v1100_full_parity_d1_rate_limit_lookup_leaderboard_an
     assert out["mem429Body"] == {"error": "NOTARY_RATE_LIMITED", "limit_per_hour": 30}
     assert out["memLookupStatus"] == 200
     assert out["memLookupId"] == "rcpt-mem-1"
+
+
+def test_python_v1100_x402_testnet_audit_edge_parity_and_gate_probe(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Standalone-CI test: Python GET/POST /x402/testnet/audit parity, R24 resilience, Worker diff & argonmesh-gate probe."""
+    import contextlib
+    import io
+    import shutil
+    import subprocess
+
+    monkeypatch.delenv("A2A_PUBLIC_BASE_URL", raising=False)
+    notary_db = tmp_path / "testnet_parity.sqlite"
+    node = create_http_server(
+        host="127.0.0.1",
+        port=0,
+        public_base_url=None,
+        telemetry_sqlite_path=notary_db,
+    )
+    port = node.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=node.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        # 1. /.well-known/x402 MUST list all 3 routes matching this live origin
+        st_wk, _, wk_doc = _http_json_with_headers(f"{base}/.well-known/x402")
+        assert st_wk == 200
+        assert wk_doc == {
+            "version": 1,
+            "resources": [
+                f"{base}/x402/audit",
+                f"{base}/x402/signals/verify",
+                f"{base}/x402/testnet/audit",
+            ],
+        }
+
+        # 2. Unpaid GET & POST /x402/testnet/audit -> 402 + HSTS + eip155:84532 + <= 8192 B
+        for verb in ("GET", "POST"):
+            st, hdrs, body = _http_json_with_headers(f"{base}/x402/testnet/audit", method=verb)
+            assert st == 402, f"Expected 402 on {verb} /x402/testnet/audit, got {st}"
+            assert hdrs.get("strict-transport-security") == "max-age=31536000; includeSubDomains"
+            pr_hdr = hdrs.get("payment-required", "")
+            assert pr_hdr, f"Missing PAYMENT-REQUIRED header on {verb} /x402/testnet/audit"
+            assert len(pr_hdr.encode("utf-8")) <= 8192
+            decoded = json.loads(base64.b64decode(pr_hdr).decode("utf-8"))
+            assert decoded == body
+            assert body["x402Version"] == 2
+            assert body["resource"]["url"] == f"{base}/x402/testnet/audit"
+            assert len(body["accepts"]) == 1
+            acc = body["accepts"][0]
+            assert acc["scheme"] == "exact"
+            assert acc["network"] == BASE_SEPOLIA_CAIP2 == "eip155:84532"
+            assert acc["asset"] == BASE_SEPOLIA_USDC_CONTRACT == "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+            assert acc["payTo"] == X402_PAY_TO_ADDRESS
+            assert acc["amount"] == X402_AUDIT_PRICE_STR == "20000"
+            assert acc["maxAmountRequired"] == X402_AUDIT_PRICE_STR == "20000"
+            assert acc["extra"]["name"] == "USDC"
+            assert body["extensions"]["baseBuilder"]["network"] == BASE_SEPOLIA_CAIP2
+            assert body["extensions"]["bazaar"]["info"]["input"]["method"] == verb
+
+        # 3. R24 malformed PAYMENT-SIGNATURE resilience (not_base64, bnVsbA==, non-object, float SPEC_CLASS_09) -> 400/402 JSON, NEVER 500
+        def _b64_json(obj: object) -> str:
+            return base64.b64encode(json.dumps(obj, separators=(",", ":")).encode("utf-8")).decode("ascii")
+
+        r_hex = f"{123456789:064x}"
+        s_hex = f"{987654321:064x}"
+        sig_hex = f"0x{r_hex}{s_hex}1b"
+        now_ts = int(time.time())
+
+        def _testnet_sig(value: object, *, network: str = BASE_SEPOLIA_CAIP2, asset: str = BASE_SEPOLIA_USDC_CONTRACT, nonce: str | None = None) -> str:
+            return _b64_json(
+                {
+                    "x402Version": 2,
+                    "scheme": "exact",
+                    "network": network,
+                    "asset": asset,
+                    "payload": {
+                        "signature": sig_hex,
+                        "authorization": {
+                            "from": "0x1111111111111111111111111111111111111111",
+                            "to": X402_PAY_TO_ADDRESS,
+                            "value": value,
+                            "validAfter": "0",
+                            "validBefore": str(now_ts + 600),
+                            "nonce": nonce or ("0x" + secrets.token_hex(32)),
+                        },
+                    },
+                }
+            )
+
+        for verb in ("GET", "POST"):
+            for bad_sig in ("not_base64", "bnVsbA==", "W10=", "!!!bad_b64!!!"):
+                st_m, hdrs_m, doc_m = _http_json_with_headers(
+                    f"{base}/x402/testnet/audit",
+                    method=verb,
+                    headers={"PAYMENT-SIGNATURE": bad_sig},
+                )
+                assert st_m in (400, 402), f"Expected 400/402 on {verb} bad_sig={bad_sig!r}, got {st_m}"
+                assert isinstance(doc_m, dict) and doc_m.get("error")
+                assert hdrs_m.get("strict-transport-security") == "max-age=31536000; includeSubDomains"
+
+            for float_sig in (
+                _b64_json({"value": 0.02}),
+                _testnet_sig(20000.5),
+                _testnet_sig("20000.0"),
+                _b64_json({"payload": {"authorization": {"value": 2e4}}}),
+            ):
+                st_f, _, doc_f = _http_json_with_headers(
+                    f"{base}/x402/testnet/audit",
+                    method=verb,
+                    headers={"PAYMENT-SIGNATURE": float_sig},
+                )
+                assert st_f == 400, f"Expected 400 SPEC_CLASS_09 on {verb}, got {st_f}: {doc_f}"
+                assert "SPEC_CLASS_09" in str(doc_f.get("error", ""))
+
+        # 4. Network isolation: Base Mainnet payment rejected on /x402/testnet/audit -> 402
+        st_wrong_net, _, doc_wrong_net = _http_json_with_headers(
+            f"{base}/x402/testnet/audit",
+            method="POST",
+            headers={"PAYMENT-SIGNATURE": _testnet_sig("20000", network=BASE_MAINNET_CAIP2, asset=BASE_USDC_CONTRACT)},
+        )
+        assert st_wrong_net == 402
+        assert BASE_SEPOLIA_CAIP2 in str(doc_wrong_net.get("error", ""))
+
+        # 5. Valid Base Sepolia settlement + atomic replay-nonce protection (409 on replay)
+        sepolia_nonce = "0x" + secrets.token_hex(32)
+        valid_sepolia_sig = _testnet_sig("20000", nonce=sepolia_nonce)
+        st_ok, hdrs_ok, doc_ok = _http_json_with_headers(
+            f"{base}/x402/testnet/audit",
+            method="POST",
+            body={"targetUrl": "https://khoaphan.dev/webhooks/"},
+            headers={"PAYMENT-SIGNATURE": valid_sepolia_sig},
+        )
+        assert st_ok == 200
+        assert hdrs_ok.get("payment-response")
+        assert doc_ok["ok"] is True
+        assert doc_ok["settlement"]["network"] == BASE_SEPOLIA_CAIP2
+        assert doc_ok["settlement"]["asset"] == BASE_SEPOLIA_USDC_CONTRACT
+        assert doc_ok["settlement"]["amountMinorUnits"] == "20000"
+        assert doc_ok["attestation"]["verdict"] == "ATTESTED_CLEAN"
+
+        st_rep, _, doc_rep = _http_json_with_headers(
+            f"{base}/x402/testnet/audit",
+            method="POST",
+            headers={"PAYMENT-SIGNATURE": valid_sepolia_sig},
+        )
+        assert st_rep == 409
+        assert doc_rep["code"] == "PAYER_NONCE_REPLAYED"
+
+        # 6. Exact Python <-> Cloudflare Worker deep equality on GET & POST /x402/testnet/audit 402 payloads
+        node_bin = shutil.which("node")
+        if node_bin:
+            worker_uri = (pathlib.Path(__file__).resolve().parents[1] / "cloudflare" / "worker.mjs").as_uri()
+            origin = "https://a2a-live-node.khoap1220.workers.dev"
+            py_get = build_x402_testnet_payment_required_response(base_url=origin, method="GET")[2]
+            py_post = build_x402_testnet_payment_required_response(base_url=origin, method="POST")[2]
+            js_code = f"""
+            import worker from {json.dumps(worker_uri)};
+            const origin = {json.dumps(origin)};
+            const rGet = await worker.fetch(new Request(origin + "/x402/testnet/audit", {{ method: "GET" }}), {{}});
+            const rPost = await worker.fetch(new Request(origin + "/x402/testnet/audit", {{ method: "POST" }}), {{}});
+            console.log(JSON.stringify({{ getBody: await rGet.json(), postBody: await rPost.json() }}));
+            """
+            proc = subprocess.run([node_bin, "--input-type=module", "-e", js_code], capture_output=True, text=True, timeout=20)
+            assert proc.returncode == 0, f"Worker parity script failed: {proc.stderr}"
+            w_out = json.loads(proc.stdout)
+            assert w_out["getBody"] == py_get
+            assert w_out["postBody"] == py_post
+
+        # 7. When sibling monorepo stack is present, run live `argonmesh-gate probe-x402` -> 100/100 PASS
+        if HAS_SIBLING_STACK and probe_x402_endpoint is not None and gate_cli_main is not None:
+            rep = probe_x402_endpoint(
+                f"{base}/x402/testnet/audit",
+                timeout=8.0,
+                allow_private=True,
+                verify_notary=True,
+            )
+            assert rep.passed is True, f"probe_x402_endpoint failed: {rep.to_text()}"
+            assert rep.score == 100
+            assert rep.http_status == 402
+            assert rep.notary_verified is True
+            assert rep.payment_required_bytes is not None and rep.payment_required_bytes <= 8192
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = gate_cli_main(
+                    [
+                        "probe-x402",
+                        f"{base}/x402/testnet/audit",
+                        "--allow-private",
+                        "--verify-notary",
+                        "--format",
+                        "json",
+                    ]
+                )
+            assert rc == 0
+            cli_out = json.loads(buf.getvalue())
+            assert cli_out["passed"] is True
+            assert cli_out["score"] == 100
+            assert cli_out["notary_verified"] is True
+    finally:
+        node.a2a_engine.trust_notary.close()
+        node.shutdown()
+        node.server_close()

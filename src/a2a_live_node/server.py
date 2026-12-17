@@ -366,6 +366,20 @@ def create_http_server(
                 self._send_bytes(status, "application/json; charset=utf-8", body, extra)
                 return
 
+            if path == "/x402/testnet/audit":
+                raw_qs = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                flat_qs = {k: vals[0] for k, vals in raw_qs.items() if vals}
+                status, extra, body = node_engine.handle_x402_http(
+                    method="GET",
+                    headers=hdrs,
+                    raw_body=b"",
+                    base_url=origin,
+                    query_params=flat_qs,
+                    testnet=True,
+                )
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
             if path == "/x402/signals/verify":
                 status, extra, body = node_engine.handle_x402_signals_verify_http(
                     method="GET",
@@ -433,6 +447,17 @@ def create_http_server(
                     headers=hdrs,
                     raw_body=raw_body,
                     base_url=origin,
+                )
+                self._send_bytes(status, "application/json; charset=utf-8", body, extra)
+                return
+
+            if path == "/x402/testnet/audit":
+                status, extra, body = node_engine.handle_x402_http(
+                    method="POST",
+                    headers=hdrs,
+                    raw_body=raw_body,
+                    base_url=origin,
+                    testnet=True,
                 )
                 self._send_bytes(status, "application/json; charset=utf-8", body, extra)
                 return

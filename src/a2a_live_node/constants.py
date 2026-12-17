@@ -27,11 +27,14 @@ REPO_URL = "https://github.com/khoap1220-hue/a2a-live-node"
 DEFAULT_PUBLIC_BASE_URL = "https://a2a-live-node.khoap1220.workers.dev"
 RENDER_PUBLIC_BASE_URL = "https://a2a-live-node.onrender.com"
 
-# x402 v2 Base Mainnet USDC Settlement Constants (Integer Atomic Units ONLY — 0 floats)
+# x402 v2 Base Mainnet & Base Sepolia USDC Settlement Constants (Integer Atomic Units ONLY — 0 floats)
 X402_VERSION = 2
 BASE_MAINNET_CAIP2 = "eip155:8453"
 BASE_MAINNET_CHAIN_ID = 8453
 BASE_USDC_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+BASE_SEPOLIA_CAIP2 = "eip155:84532"
+BASE_SEPOLIA_CHAIN_ID = 84532
+BASE_SEPOLIA_USDC_CONTRACT = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
 BASE_USDC_DECIMALS = 6
 X402_PAY_TO_ADDRESS = "0x6314A19389E3742D0aB7f96Ba15a9FecA269BBD9"
 X402_AUDIT_PRICE_MINOR_UNITS = 20_000  # $0.02 USDC = 20,000 atomic units (6 decimals)

@@ -5,6 +5,9 @@ from __future__ import annotations
 from .constants import (
     BADGE_CACHE_CONTROL,
     BASE_MAINNET_CAIP2,
+    BASE_SEPOLIA_CAIP2,
+    BASE_SEPOLIA_CHAIN_ID,
+    BASE_SEPOLIA_USDC_CONTRACT,
     BASE_USDC_CONTRACT,
     CANONICAL_ALSO_KNOWN_AS,
     CANONICAL_DID_WEB,
@@ -101,6 +104,7 @@ from .trust import (
     compute_notary_client_key_hash,
 )
 from .x402 import (
+    build_x402_testnet_payment_required_response,
     run_6gate_signal_forensics,
     sign_signal_forensic_attestation,
     validate_signal_verify_payload,
@@ -112,6 +116,9 @@ __all__ = [
     "BADGE_CACHE_CONTROL",
     "BehavioralTrustNotary",
     "BASE_MAINNET_CAIP2",
+    "BASE_SEPOLIA_CAIP2",
+    "BASE_SEPOLIA_CHAIN_ID",
+    "BASE_SEPOLIA_USDC_CONTRACT",
     "BASE_USDC_CONTRACT",
     "CANONICAL_ALSO_KNOWN_AS",
     "CANONICAL_DID_WEB",
@@ -156,6 +163,7 @@ __all__ = [
     "build_oasf_record",
     "build_openapi_spec",
     "build_trust_endpoints_map",
+    "build_x402_testnet_payment_required_response",
     "build_x402_well_known",
     "classify_edge_route_group",
     "classify_user_agent",

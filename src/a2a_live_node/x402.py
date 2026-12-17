@@ -17,6 +17,8 @@ from typing import Any, Callable
 
 from .constants import (
     BASE_MAINNET_CAIP2,
+    BASE_SEPOLIA_CAIP2,
+    BASE_SEPOLIA_USDC_CONTRACT,
     BASE_USDC_CONTRACT,
     MAX_NONCE_LEDGER_ENTRIES,
     MAX_SIGNAL_VERIFY_BODY_BYTES,
@@ -47,6 +49,8 @@ _EVM_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _BYTES32_HEX_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 _SIG_HEX_RE = re.compile(r"^0x(?:[0-9a-fA-F]{128}|[0-9a-fA-F]{130})$")
 _STRICT_UINT_STR_RE = re.compile(r"^[0-9]{1,30}$")
+_B64_CHARS_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
+_FLOAT_AUTH_VALUE_RE = re.compile(r'"value"\s*:\s*-?\d+(?:\.\d+(?:[eE][+-]?\d+)?|[eE][+-]?\d+)')
 
 # secp256k1 curve order N & EIP-2 half-order N // 2 (integer constants ONLY)
 SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -144,21 +148,31 @@ def _encode_b64_header(obj: dict[str, Any]) -> str:
     return base64.b64encode(compact).decode("ascii")
 
 
-def _decode_payment_header(raw_header: str) -> dict[str, Any]:
+def _decode_payment_header_text(raw_header: str) -> str:
     stripped = raw_header.strip()
     if not stripped:
         raise ValueError("Empty payment header")
     if stripped.startswith("{"):
-        parsed = strict_json_loads(stripped)
-    else:
-        # Support standard base64 and URL-safe base64
-        normalized = stripped.replace("-", "+").replace("_", "/")
-        pad = "=" * ((4 - (len(normalized) % 4)) % 4)
-        try:
-            decoded_bytes = base64.b64decode(normalized + pad, validate=False)
-        except Exception as exc:
-            raise ValueError(f"Invalid base64 encoding in PAYMENT-SIGNATURE header: {exc}") from exc
-        parsed = strict_json_loads(decoded_bytes)
+        return stripped
+    # Support standard base64 and URL-safe base64 while rejecting non-base64 garbage cleanly
+    compact = re.sub(r"\s+", "", stripped)
+    normalized = compact.replace("-", "+").replace("_", "/")
+    if not normalized or not _B64_CHARS_RE.fullmatch(normalized):
+        raise ValueError("Invalid base64 characters in PAYMENT-SIGNATURE header")
+    pad = "=" * ((4 - (len(normalized) % 4)) % 4)
+    try:
+        decoded_bytes = base64.b64decode(normalized + pad, validate=True)
+    except Exception as exc:
+        raise ValueError(f"Invalid base64 encoding in PAYMENT-SIGNATURE header: {exc}") from exc
+    try:
+        return decoded_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Invalid UTF-8 in decoded PAYMENT-SIGNATURE header: {exc}") from exc
+
+
+def _decode_payment_header(raw_header: str) -> dict[str, Any]:
+    decoded_text = _decode_payment_header_text(raw_header)
+    parsed = strict_json_loads(decoded_text)
     if not isinstance(parsed, dict):
         raise ValueError("Decoded PAYMENT-SIGNATURE payload must be a JSON object")
     return parsed
@@ -809,6 +823,68 @@ def build_x402_payment_required_response(
     return 402, headers, challenge_body
 
 
+def build_x402_testnet_payment_required_response(
+    *,
+    base_url: str,
+    custom_error: str | None = None,
+    method: str = "GET",
+) -> tuple[int, dict[str, str], dict[str, Any]]:
+    """Build spec-conformant HTTP 402 response + `PAYMENT-REQUIRED` header for Base Sepolia (`eip155:84532`)."""
+    origin = base_url.rstrip("/")
+    resource_url = f"{origin}/x402/testnet/audit"
+    eff_method = "POST" if method.upper() == "POST" else "GET"
+    bazaar_ext = build_x402_bazaar_extension(base_url=origin, method=eff_method)
+    bazaar_settlement = bazaar_ext.get("info", {}).get("output", {}).get("example", {}).get("settlement")
+    if isinstance(bazaar_settlement, dict):
+        bazaar_settlement["network"] = BASE_SEPOLIA_CAIP2
+        bazaar_settlement["asset"] = BASE_SEPOLIA_USDC_CONTRACT
+    testnet_desc = f"{X402_AUDIT_DESCRIPTION} [Base Sepolia Testnet]"
+    requirement_entry: dict[str, Any] = {
+        "scheme": "exact",
+        "network": BASE_SEPOLIA_CAIP2,
+        "asset": BASE_SEPOLIA_USDC_CONTRACT,
+        "payTo": X402_PAY_TO_ADDRESS,
+        "amount": X402_AUDIT_PRICE_STR,
+        "maxAmountRequired": X402_AUDIT_PRICE_STR,
+        "maxTimeoutSeconds": X402_MAX_TIMEOUT_SECONDS,
+        "resource": resource_url,
+        "description": testnet_desc,
+        "mimeType": "application/json",
+        "outputSchema": build_x402_output_schema(method=eff_method),
+        "extra": {
+            "name": "USDC",
+            "version": "2",
+            "baseBuilderCode": X402_BASE_BUILDER_CODE,
+            "erc8021SuffixHex": X402_ERC8021_SUFFIX_HEX,
+        },
+    }
+    challenge_body: dict[str, Any] = {
+        "x402Version": X402_VERSION,
+        "error": custom_error
+        or "Payment Required: provide signed Base Sepolia USDC EIP-3009 authorization in PAYMENT-SIGNATURE header.",
+        "resource": {
+            "url": resource_url,
+            "description": testnet_desc,
+            "mimeType": "application/json",
+        },
+        "accepts": [requirement_entry],
+        "extensions": {
+            "bazaar": bazaar_ext,
+            "baseBuilder": {
+                "code": X402_BASE_BUILDER_CODE,
+                "network": BASE_SEPOLIA_CAIP2,
+                "erc8021SuffixHex": X402_ERC8021_SUFFIX_HEX,
+            },
+        },
+    }
+    encoded_header = _encode_b64_header(challenge_body)
+    headers = {
+        "PAYMENT-REQUIRED": encoded_header,
+        "Cache-Control": "no-store",
+    }
+    return 402, headers, challenge_body
+
+
 def _validate_eip3009_signature_hex(sig_hex: str) -> dict[str, Any]:
     if not isinstance(sig_hex, str) or not _SIG_HEX_RE.fullmatch(sig_hex):
         raise ValueError("Invalid EIP-3009 signature format: expected 65-byte (or EIP-2098 64-byte) 0x hex string")
@@ -842,8 +918,26 @@ def handle_x402_audit_request(
     nonce_ledger: ReplayNonceWAL,
     query_params: dict[str, str] | None = None,
     now_unix: int | None = None,
+    testnet: bool = False,
 ) -> tuple[int, dict[str, str], dict[str, Any]]:
-    """Handle `GET /x402/audit` and `POST /x402/audit` with full x402 v2 challenge + EIP-3009 verification."""
+    """Handle `GET/POST /x402/audit` (Base Mainnet) and `/x402/testnet/audit` (Base Sepolia) with EIP-3009 verification."""
+    target_network = BASE_SEPOLIA_CAIP2 if testnet else BASE_MAINNET_CAIP2
+    target_asset = BASE_SEPOLIA_USDC_CONTRACT if testnet else BASE_USDC_CONTRACT
+    accepted_aliases = ("base-sepolia",) if testnet else ("base", "base-mainnet")
+
+    def _make_challenge(custom_error: str | None = None) -> tuple[int, dict[str, str], dict[str, Any]]:
+        if testnet:
+            return build_x402_testnet_payment_required_response(
+                base_url=base_url,
+                custom_error=custom_error,
+                method=method,
+            )
+        st, ch_hdrs, ch_body = build_x402_payment_required_response(base_url=base_url, method=method)
+        if custom_error:
+            ch_body["error"] = custom_error
+            ch_hdrs["PAYMENT-REQUIRED"] = _encode_b64_header(ch_body)
+        return st, ch_hdrs, ch_body
+
     norm_headers = {k.lower(): v for k, v in headers.items()}
     payment_sig_raw = (
         norm_headers.get("payment-signature")
@@ -852,18 +946,24 @@ def handle_x402_audit_request(
     ).strip()
 
     if not payment_sig_raw:
-        return build_x402_payment_required_response(base_url=base_url, method=method)
+        return _make_challenge()
 
     try:
-        payment_obj = _decode_payment_header(payment_sig_raw)
+        decoded_text = _decode_payment_header_text(payment_sig_raw)
+        if _FLOAT_AUTH_VALUE_RE.search(decoded_text):
+            return (
+                400,
+                {"Cache-Control": "no-store"},
+                {"error": "SPEC_CLASS_09: IEEE-754 float rejected for 'authorization.value'"},
+            )
+        payment_obj = strict_json_loads(decoded_text)
+        if not isinstance(payment_obj, dict):
+            raise ValueError("Decoded PAYMENT-SIGNATURE payload must be a JSON object")
     except (StrictJsonError, ValueError) as exc:
-        status, ch_headers, ch_body = build_x402_payment_required_response(base_url=base_url, method=method)
-        ch_body["error"] = f"Invalid PAYMENT-SIGNATURE header: {exc}"
-        ch_headers["PAYMENT-REQUIRED"] = _encode_b64_header(ch_body)
-        return status, ch_headers, ch_body
+        return _make_challenge(f"Invalid PAYMENT-SIGNATURE header: {exc}")
 
     x402_ver = payment_obj.get("x402Version", X402_VERSION)
-    if isinstance(x402_ver, bool) or x402_ver not in (1, 2):
+    if isinstance(x402_ver, bool) or not isinstance(x402_ver, int) or x402_ver not in (1, 2):
         return 400, {"Cache-Control": "no-store"}, {"error": f"Unsupported x402Version: {x402_ver!r}"}
 
     accepted = payment_obj.get("accepted") if isinstance(payment_obj.get("accepted"), dict) else {}
@@ -872,22 +972,19 @@ def handle_x402_audit_request(
         return 400, {"Cache-Control": "no-store"}, {"error": f"Unsupported x402 scheme '{scheme}'; expected 'exact'"}
 
     network = str(payment_obj.get("network") or accepted.get("network") or "").strip()
-    if network.lower() in ("base", "base-mainnet"):
-        network_caip2 = BASE_MAINNET_CAIP2
-    elif network == BASE_MAINNET_CAIP2:
-        network_caip2 = BASE_MAINNET_CAIP2
+    if network == target_network or network.lower() in accepted_aliases:
+        network_caip2 = target_network
     else:
-        status, ch_headers, ch_body = build_x402_payment_required_response(base_url=base_url, method=method)
-        ch_body["error"] = f"Invalid network '{network}'; expected '{BASE_MAINNET_CAIP2}' (Base Mainnet)."
-        ch_headers["PAYMENT-REQUIRED"] = _encode_b64_header(ch_body)
-        return status, ch_headers, ch_body
+        err_msg = (
+            f"Invalid network '{network}'; expected '{target_network}'."
+            if testnet
+            else f"Invalid network '{network}'; expected '{BASE_MAINNET_CAIP2}' (Base Mainnet)."
+        )
+        return _make_challenge(err_msg)
 
-    asset = str(payment_obj.get("asset") or accepted.get("asset") or BASE_USDC_CONTRACT).strip()
-    if asset.lower() != BASE_USDC_CONTRACT.lower():
-        status, ch_headers, ch_body = build_x402_payment_required_response(base_url=base_url, method=method)
-        ch_body["error"] = f"Unsupported settlement asset '{asset}'; expected Base USDC {BASE_USDC_CONTRACT}."
-        ch_headers["PAYMENT-REQUIRED"] = _encode_b64_header(ch_body)
-        return status, ch_headers, ch_body
+    asset = str(payment_obj.get("asset") or accepted.get("asset") or target_asset).strip()
+    if asset.lower() != target_asset.lower():
+        return _make_challenge(f"Unsupported settlement asset '{asset}'; expected Base USDC {target_asset}.")
 
     inner_payload = payment_obj.get("payload")
     if not isinstance(inner_payload, dict):
@@ -909,10 +1006,7 @@ def handle_x402_audit_request(
     if not _EVM_ADDRESS_RE.fullmatch(payer) or int(payer[2:], 16) == 0:
         return 400, {"Cache-Control": "no-store"}, {"error": "Invalid EIP-3009 'authorization.from' address"}
     if not _EVM_ADDRESS_RE.fullmatch(pay_to) or pay_to.lower() != X402_PAY_TO_ADDRESS.lower():
-        status, ch_headers, ch_body = build_x402_payment_required_response(base_url=base_url, method=method)
-        ch_body["error"] = f"Recipient mismatch: authorization.to must equal {X402_PAY_TO_ADDRESS}"
-        ch_headers["PAYMENT-REQUIRED"] = _encode_b64_header(ch_body)
-        return status, ch_headers, ch_body
+        return _make_challenge(f"Recipient mismatch: authorization.to must equal {X402_PAY_TO_ADDRESS}")
 
     if not _BYTES32_HEX_RE.fullmatch(nonce) or int(nonce[2:], 16) == 0:
         return 400, {"Cache-Control": "no-store"}, {"error": "Invalid EIP-3009 'authorization.nonce': expected non-zero 32-byte 0x hex"}
@@ -926,13 +1020,10 @@ def handle_x402_audit_request(
         return 400, {"Cache-Control": "no-store"}, {"error": str(exc)}
 
     if amount_units < X402_AUDIT_PRICE_MINOR_UNITS:
-        status, ch_headers, ch_body = build_x402_payment_required_response(base_url=base_url, method=method)
-        ch_body["error"] = (
+        return _make_challenge(
             f"Insufficient payment value: got {amount_units} atomic units, "
             f"minimum required is {X402_AUDIT_PRICE_MINOR_UNITS} ($0.02 USDC)"
         )
-        ch_headers["PAYMENT-REQUIRED"] = _encode_b64_header(ch_body)
-        return status, ch_headers, ch_body
 
     if amount_units > MAX_SINGLE_AUDIT_PAYMENT_MINOR_UNITS:
         return (
@@ -969,7 +1060,7 @@ def handle_x402_audit_request(
     # Atomic Replay-Nonce WAL Check (prevents double-spend replay)
     acquired = nonce_ledger.try_acquire_nonce(
         network=network_caip2,
-        asset=BASE_USDC_CONTRACT,
+        asset=target_asset,
         payer=payer,
         nonce=nonce,
         amount_minor_units=amount_units,
@@ -1001,7 +1092,7 @@ def handle_x402_audit_request(
     authorization_digest = hashlib.sha256(
         jcs_canonicalize(
             {
-                "asset": BASE_USDC_CONTRACT,
+                "asset": target_asset,
                 "from": payer.lower(),
                 "network": network_caip2,
                 "nonce": nonce.lower(),
@@ -1019,7 +1110,7 @@ def handle_x402_audit_request(
         "x402Version": X402_VERSION,
         "scheme": "exact",
         "network": network_caip2,
-        "asset": BASE_USDC_CONTRACT,
+        "asset": target_asset,
         "payer": payer,
         "payTo": X402_PAY_TO_ADDRESS,
         "amountMinorUnits": str(amount_units),

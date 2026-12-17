@@ -1027,9 +1027,11 @@ class A2ALiveNodeEngine:
         base_url: str | None = None,
         query_params: dict[str, str] | None = None,
         now_unix: int | None = None,
+        testnet: bool = False,
     ) -> tuple[int, dict[str, str], bytes]:
         eff_base = (base_url or self.public_base_url).rstrip("/")
-        self.record_request_geo(headers, route_group="x402_bazaar", now_unix=now_unix)
+        if not testnet:
+            self.record_request_geo(headers, route_group="x402_bazaar", now_unix=now_unix)
         status, resp_headers, resp_body = handle_x402_audit_request(
             method=method,
             headers=headers,
@@ -1038,6 +1040,7 @@ class A2ALiveNodeEngine:
             nonce_ledger=self.nonce_ledger,
             query_params=query_params,
             now_unix=now_unix,
+            testnet=testnet,
         )
         return status, resp_headers, _dump_json_bytes(resp_body)
 
