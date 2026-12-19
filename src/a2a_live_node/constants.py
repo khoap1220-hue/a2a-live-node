@@ -12,7 +12,7 @@ NODE_DESCRIPTION = (
     "and x402 v2 Base Mainnet USDC micropayment security attestations. Operated via 100% written "
     "asynchronous engineering workflows (GitHub Specs/PRs and email — zero live meetings)."
 )
-NODE_VERSION = "1.10.0"
+NODE_VERSION = "1.10.1"
 UNIFIED_CARD_VERSION = "1.7.2"
 PROTOCOL_VERSION_V1 = "1.0"
 PROTOCOL_VERSION_V03 = "0.3.0"

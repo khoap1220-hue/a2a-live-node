@@ -88,7 +88,7 @@ def _x402_header(*, value: int, nonce_hex: str | None = None) -> str:
                 "to": X402_PAY_TO_ADDRESS,
                 "value": str(value),
                 "validAfter": "0",
-                "validBefore": str(now_ts + 600),
+                "validBefore": str(now_ts + 300),
                 "nonce": nonce_hex or ("0x" + secrets.token_hex(32)),
             },
         },
@@ -407,7 +407,7 @@ def test_cloudflare_worker_v190_trust_notary_and_hsts_parity() -> None:
     proc = subprocess.run([node_bin, "--input-type=module", "-e", js_script], capture_output=True, text=True, timeout=20)
     assert proc.returncode == 0, f"Worker JS error: {proc.stderr}"
     out = json.loads(proc.stdout)
-    assert out["version"] == "1.10.0"
+    assert out["version"] == "1.10.1"
     assert out["r402Status"] == 402
     assert "max-age=31536000" in out["hsts"]
     assert out["trustBefore"]["score"] == 80
@@ -460,7 +460,7 @@ def test_python_v1100_notary_lookup_leaderboard_rate_limit_and_key_persistence(
     """Standalone-CI Python v1.10.0 tests: receipt lookup, leaderboard, 413, 429, S4-REJECT-005 & key persistence."""
     monkeypatch.delenv("A2A_SIGNING_SEED_HEX", raising=False)
     monkeypatch.delenv("IQ_SIGNING_SEED_HEX", raising=False)
-    assert NODE_VERSION == "1.10.0"
+    assert NODE_VERSION == "1.10.1"
     assert MAX_NOTARY_BODY_BYTES == 16_384
     assert MAX_NOTARY_RECEIPTS_PER_IP_HOUR == 30
 
@@ -481,7 +481,7 @@ def test_python_v1100_notary_lookup_leaderboard_rate_limit_and_key_persistence(
         # 1. /health and / expose trustEndpoints (incl. notaryReceiptLookup & trustLeaderboard) + notaryKeyPersistence
         st_h, hdr_h, health = _http_json_with_headers(f"{base}/health")
         assert st_h == 200
-        assert health["version"] == "1.10.0"
+        assert health["version"] == "1.10.1"
         assert health["notaryKeyPersistence"] == "ephemeral_dev"
         assert "max-age=31536000" in hdr_h.get("strict-transport-security", "")
         assert health["trustEndpoints"] == {
@@ -875,7 +875,7 @@ def test_cloudflare_worker_v1100_full_parity_d1_rate_limit_lookup_leaderboard_an
     assert proc.returncode == 0, f"Worker JS error: {proc.stderr}"
     out = json.loads(proc.stdout)
 
-    assert out["version"] == "1.10.0"
+    assert out["version"] == "1.10.1"
     assert out["testGetStatus"] == 402
     assert out["testGetHsts"] == "max-age=31536000; includeSubDomains"
     assert out["testPostStatus"] == 402
@@ -1021,7 +1021,7 @@ def test_python_v1100_x402_testnet_audit_edge_parity_and_gate_probe(
                             "to": X402_PAY_TO_ADDRESS,
                             "value": value,
                             "validAfter": "0",
-                            "validBefore": str(now_ts + 600),
+                            "validBefore": str(now_ts + 300),
                             "nonce": nonce or ("0x" + secrets.token_hex(32)),
                         },
                     },

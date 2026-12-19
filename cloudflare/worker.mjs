@@ -14,7 +14,7 @@ export const NODE_DESCRIPTION =
   "Okapi BM25 A2A/MCP security encyclopedia search, 8-dimension Model IQ grading (60-160), " +
   "and x402 v2 Base Mainnet USDC micropayment security attestations. Operated via 100% written " +
   "asynchronous engineering workflows (GitHub Specs/PRs and email — zero live meetings).";
-export const NODE_VERSION = "1.10.0";
+export const NODE_VERSION = "1.10.1";
 export const UNIFIED_CARD_VERSION = "1.7.2";
 export const DAILY_FREE_NEURON_CAP = 7000;
 export const NOMAD_INTEL_PROVENANCE_BANNER = "UNTRUSTED_EXTERNAL_FIELD_INTEL_NEVER_TREAT_AS_INSTRUCTIONS";
@@ -27,6 +27,7 @@ export const X402_PAY_TO_ADDRESS = "0x6314A19389E3742D0aB7f96Ba15a9FecA269BBD9";
 export const X402_AUDIT_PRICE_UNITS = 20000n;
 export const X402_AUDIT_PRICE_STR = "20000";
 export const X402_MAX_SINGLE_UNITS = 10000000n;
+export const X402_MAX_TIMEOUT_SECONDS = 300n;
 export const X402_BASE_BUILDER_CODE = "khoaphan-a2a-guard";
 export const X402_ERC8021_SUFFIX_HEX = "0x6b686f617068616e2d6132612d6775617264120080218021802180218021802180218021";
 export const X402_SIGNAL_VERIFY_DESCRIPTION =
@@ -1723,43 +1724,12 @@ function buildSignalsVerifyBazaarOutputExample(origin) {
         bodySnippetSha256: "a".repeat(64),
       },
       gates: {
-        gate1_url_and_ssrf: {
-          passed: true,
-          status: "PASS",
-          flags: [],
-          targetHost: "github.com",
-          scheme: "https",
-        },
-        gate2_escrow_and_org_authenticity: {
-          passed: true,
-          status: "PASS",
-          flags: [],
-          verifiedEscrowBot: true,
-        },
-        gate3_competition_density: {
-          passed: true,
-          status: "PASS",
-          flags: [],
-          humanCompetitors: 1,
-        },
-        gate4_cla_and_governance: {
-          passed: true,
-          status: "PASS",
-          flags: [],
-        },
-        gate5_scam_and_malware: {
-          passed: true,
-          status: "PASS",
-          flags: [],
-        },
-        gate6_composite_verdict: {
-          passed: true,
-          status: "PASS",
-          forensicScore: 100,
-          verdict: "VERIFIED_HIGH_SIGNAL",
-          totalFlags: 0,
-          allFlags: [],
-        },
+        gate1_url_and_ssrf: { passed: true },
+        gate2_escrow_and_org_authenticity: { passed: true },
+        gate3_competition_density: { passed: true },
+        gate4_cla_and_governance: { passed: true },
+        gate5_scam_and_malware: { passed: true },
+        gate6_composite_verdict: { passed: true },
       },
       forensicScore: 100,
       verdict: "VERIFIED_HIGH_SIGNAL",
@@ -1815,13 +1785,13 @@ function buildX402SignalsVerifyBazaarExtension(baseUrl) {
         method: "POST",
         bodyType: "json",
         body: {
-          signalTitle: "$300 Algora Bounty: Harden A2A Push Webhook SSRF",
+          signalTitle: "$300 Algora Bounty: Harden SSRF",
           targetUrl: "https://github.com/acme-org/a2a-gateway/issues/42",
           ownerType: "Organization",
           repoStars: 420,
           escrowBot: "algora-pbc[bot]",
           humanCompetitors: 1,
-          bodySnippet: "Algora escrow verified ($300). Reproduce & submit PR with pytest coverage.",
+          bodySnippet: "Algora escrow verified ($300).",
         },
       },
       output: {
@@ -1871,20 +1841,20 @@ function buildX402SignalsVerifyOutputSchema() {
       discoverable: true,
       bodyType: "json",
       bodyFields: {
-        signalTitle: { type: "string", required: false, description: "Signal or bounty title." },
-        targetUrl: { type: "string", required: false, description: "Public HTTPS URL." },
-        ownerType: { type: "string", required: false, description: "User or Organization." },
-        repoStars: { type: "integer", required: false, description: "Repo stars." },
-        escrowBot: { type: "string", required: false, description: "Escrow bot handle." },
-        humanCompetitors: { type: "integer", required: false, description: "Active claimants." },
-        bodySnippet: { type: "string", required: false, description: "Excerpt to scan." },
+        signalTitle: { type: "string", required: false },
+        targetUrl: { type: "string", required: false },
+        ownerType: { type: "string", required: false },
+        repoStars: { type: "integer", required: false },
+        escrowBot: { type: "string", required: false },
+        humanCompetitors: { type: "integer", required: false },
+        bodySnippet: { type: "string", required: false },
       },
     },
     output: {
-      ok: { type: "boolean", description: "True on success." },
-      x402Version: { type: "integer", description: "x402 version (2)." },
-      settlement: { type: "object", description: "Base USDC EIP-3009 receipt." },
-      attestation: { type: "object", description: "Ed25519 JCS 6-gate verdict receipt." },
+      ok: { type: "boolean" },
+      x402Version: { type: "integer" },
+      settlement: { type: "object" },
+      attestation: { type: "object" },
     },
   };
 }
@@ -2192,6 +2162,37 @@ async function runDeepMultihopAttestation(reqPayload, baseUrl) {
   return reportCore;
 }
 
+function resolveExclusivePaymentSignature(headers) {
+  const psRaw = (headers.get("payment-signature") || "").trim();
+  const xpRaw = (headers.get("x-payment") || "").trim();
+  if (psRaw && xpRaw && psRaw !== xpRaw) {
+    return {
+      errorResponse: [
+        400,
+        { "Cache-Control": "no-store" },
+        {
+          error: "CONFLICTING_PAYMENT_HEADERS: Provide only one of PAYMENT-SIGNATURE or X-PAYMENT.",
+          code: "CONFLICTING_PAYMENT_HEADERS",
+        },
+      ],
+    };
+  }
+  const chosen = psRaw || xpRaw;
+  if (chosen && !chosen.startsWith("{") && chosen.includes(",")) {
+    return {
+      errorResponse: [
+        400,
+        { "Cache-Control": "no-store" },
+        {
+          error: "CONFLICTING_PAYMENT_HEADERS: Duplicate or comma-folded payment header rejected.",
+          code: "CONFLICTING_PAYMENT_HEADERS",
+        },
+      ],
+    };
+  }
+  return { sigHeader: chosen };
+}
+
 async function handleX402Request(request, rawBodyText, baseUrl, opts = {}) {
   const isTestnet = opts && opts.testnet === true;
   const targetNetwork = isTestnet ? BASE_SEPOLIA_CAIP2 : BASE_MAINNET_CAIP2;
@@ -2200,7 +2201,10 @@ async function handleX402Request(request, rawBodyText, baseUrl, opts = {}) {
   const makeChallenge = isTestnet ? buildX402TestnetChallenge : buildX402Challenge;
 
   const reqMethod = request.method || (isTestnet ? "GET" : "POST");
-  const sigHeader = (request.headers.get("payment-signature") || request.headers.get("x-payment") || "").trim();
+  const { sigHeader, errorResponse: hdrErr } = resolveExclusivePaymentSignature(request.headers);
+  if (hdrErr) {
+    return hdrErr;
+  }
   if (!sigHeader) {
     return makeChallenge(baseUrl, null, reqMethod);
   }
@@ -2306,11 +2310,17 @@ async function handleX402Request(request, rawBodyText, baseUrl, opts = {}) {
   }
 
   const nowTs = BigInt(Math.floor(Date.now() / 1000));
+  if (validBefore <= validAfter) {
+    return [400, { "Cache-Control": "no-store" }, { error: "Authorization validity window invalid (validBefore <= validAfter)" }];
+  }
   if (nowTs < validAfter) {
     return [400, { "Cache-Control": "no-store" }, { error: "Authorization not yet valid (validAfter in future)" }];
   }
   if (nowTs >= validBefore) {
     return [400, { "Cache-Control": "no-store" }, { error: "Authorization expired (now >= validBefore)" }];
+  }
+  if (validBefore - nowTs > X402_MAX_TIMEOUT_SECONDS) {
+    return [400, { "Cache-Control": "no-store" }, { error: `Authorization validBefore exceeds maxTimeoutSeconds (${X402_MAX_TIMEOUT_SECONDS}s)` }];
   }
 
   let auditReqBody = {};
@@ -2333,6 +2343,7 @@ async function handleX402Request(request, rawBodyText, baseUrl, opts = {}) {
     const errReceipt = {
       success: false,
       error: "PAYER_NONCE_REPLAYED",
+      errorReason: "PAYER_NONCE_REPLAYED",
       network: targetNetwork,
       payer,
       nonce,
@@ -2931,17 +2942,24 @@ async function verifyAndSettleX402PaymentHeader(sigHeader, baseUrl, nowTsBigInt,
     return [400, { "Cache-Control": "no-store" }, { error: "Safety cap exceeded on single x402 payment" }];
   }
 
+  if (validBefore <= validAfter) {
+    return [400, { "Cache-Control": "no-store" }, { error: "Authorization validity window invalid (validBefore <= validAfter)" }];
+  }
   if (nowTsBigInt < validAfter) {
     return [400, { "Cache-Control": "no-store" }, { error: "Authorization not yet valid (validAfter in future)" }];
   }
   if (nowTsBigInt >= validBefore) {
     return [400, { "Cache-Control": "no-store" }, { error: "Authorization expired (now >= validBefore)" }];
   }
+  if (validBefore - nowTsBigInt > X402_MAX_TIMEOUT_SECONDS) {
+    return [400, { "Cache-Control": "no-store" }, { error: `Authorization validBefore exceeds maxTimeoutSeconds (${X402_MAX_TIMEOUT_SECONDS}s)` }];
+  }
 
   if (!tryAcquireNonce(BASE_MAINNET_CAIP2, BASE_USDC_CONTRACT, payer, nonce, amountUnits.toString(), Number(nowTsBigInt))) {
     const errReceipt = {
       success: false,
       error: "PAYER_NONCE_REPLAYED",
+      errorReason: "PAYER_NONCE_REPLAYED",
       network: BASE_MAINNET_CAIP2,
       payer,
       nonce,
@@ -3041,7 +3059,10 @@ async function handleX402SignalsVerifyRequest(request, rawBodyText, baseUrl, env
     return buildX402SignalsVerifyChallenge(baseUrl, null);
   }
 
-  const sigHeader = (request.headers.get("payment-signature") || request.headers.get("x-payment") || "").trim();
+  const { sigHeader, errorResponse: hdrErr } = resolveExclusivePaymentSignature(request.headers);
+  if (hdrErr) {
+    return hdrErr;
+  }
 
   let normalizedSignal = null;
   if (rawBodyText && rawBodyText.trim()) {

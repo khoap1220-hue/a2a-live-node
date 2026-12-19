@@ -459,43 +459,12 @@ def build_x402_signals_verify_bazaar_output_example(origin: str) -> dict[str, An
                 "bodySnippetSha256": "a" * 64,
             },
             "gates": {
-                "gate1_url_and_ssrf": {
-                    "passed": True,
-                    "status": "PASS",
-                    "flags": [],
-                    "targetHost": "github.com",
-                    "scheme": "https",
-                },
-                "gate2_escrow_and_org_authenticity": {
-                    "passed": True,
-                    "status": "PASS",
-                    "flags": [],
-                    "verifiedEscrowBot": True,
-                },
-                "gate3_competition_density": {
-                    "passed": True,
-                    "status": "PASS",
-                    "flags": [],
-                    "humanCompetitors": 1,
-                },
-                "gate4_cla_and_governance": {
-                    "passed": True,
-                    "status": "PASS",
-                    "flags": [],
-                },
-                "gate5_scam_and_malware": {
-                    "passed": True,
-                    "status": "PASS",
-                    "flags": [],
-                },
-                "gate6_composite_verdict": {
-                    "passed": True,
-                    "status": "PASS",
-                    "forensicScore": 100,
-                    "verdict": "VERIFIED_HIGH_SIGNAL",
-                    "totalFlags": 0,
-                    "allFlags": [],
-                },
+                "gate1_url_and_ssrf": {"passed": True},
+                "gate2_escrow_and_org_authenticity": {"passed": True},
+                "gate3_competition_density": {"passed": True},
+                "gate4_cla_and_governance": {"passed": True},
+                "gate5_scam_and_malware": {"passed": True},
+                "gate6_composite_verdict": {"passed": True},
             },
             "forensicScore": 100,
             "verdict": "VERIFIED_HIGH_SIGNAL",
@@ -555,13 +524,13 @@ def build_x402_signals_verify_bazaar_extension(*, base_url: str) -> dict[str, An
                 "method": "POST",
                 "bodyType": "json",
                 "body": {
-                    "signalTitle": "$300 Algora Bounty: Harden A2A Push Webhook SSRF",
+                    "signalTitle": "$300 Algora Bounty: Harden SSRF",
                     "targetUrl": "https://github.com/acme-org/a2a-gateway/issues/42",
                     "ownerType": "Organization",
                     "repoStars": 420,
                     "escrowBot": "algora-pbc[bot]",
                     "humanCompetitors": 1,
-                    "bodySnippet": "Algora escrow verified ($300). Reproduce & submit PR with pytest coverage.",
+                    "bodySnippet": "Algora escrow verified ($300).",
                 },
             },
             "output": {
@@ -611,20 +580,20 @@ def build_x402_signals_verify_output_schema() -> dict[str, Any]:
             "discoverable": True,
             "bodyType": "json",
             "bodyFields": {
-                "signalTitle": {"type": "string", "required": False, "description": "Signal or bounty title."},
-                "targetUrl": {"type": "string", "required": False, "description": "Public HTTPS URL."},
-                "ownerType": {"type": "string", "required": False, "description": "User or Organization."},
-                "repoStars": {"type": "integer", "required": False, "description": "Repo stars."},
-                "escrowBot": {"type": "string", "required": False, "description": "Escrow bot handle."},
-                "humanCompetitors": {"type": "integer", "required": False, "description": "Active claimants."},
-                "bodySnippet": {"type": "string", "required": False, "description": "Excerpt to scan."},
+                "signalTitle": {"type": "string", "required": False},
+                "targetUrl": {"type": "string", "required": False},
+                "ownerType": {"type": "string", "required": False},
+                "repoStars": {"type": "integer", "required": False},
+                "escrowBot": {"type": "string", "required": False},
+                "humanCompetitors": {"type": "integer", "required": False},
+                "bodySnippet": {"type": "string", "required": False},
             },
         },
         "output": {
-            "ok": {"type": "boolean", "description": "True on success."},
-            "x402Version": {"type": "integer", "description": "x402 version (2)."},
-            "settlement": {"type": "object", "description": "Base USDC EIP-3009 receipt."},
-            "attestation": {"type": "object", "description": "Ed25519 JCS 6-gate verdict receipt."},
+            "ok": {"type": "boolean"},
+            "x402Version": {"type": "integer"},
+            "settlement": {"type": "object"},
+            "attestation": {"type": "object"},
         },
     }
 
@@ -909,6 +878,33 @@ def _validate_eip3009_signature_hex(sig_hex: str) -> dict[str, Any]:
     return {"v": v, "sigSha256": hashlib.sha256(bytes.fromhex(raw_hex)).hexdigest()}
 
 
+def _resolve_exclusive_payment_signature(
+    norm_headers: dict[str, str],
+) -> tuple[str, tuple[int, dict[str, str], dict[str, Any]] | None]:
+    ps_raw = (norm_headers.get("payment-signature") or "").strip()
+    xp_raw = (norm_headers.get("x-payment") or "").strip()
+    if ps_raw and xp_raw and ps_raw != xp_raw:
+        return "", (
+            400,
+            {"Cache-Control": "no-store"},
+            {
+                "error": "CONFLICTING_PAYMENT_HEADERS: Provide only one of PAYMENT-SIGNATURE or X-PAYMENT.",
+                "code": "CONFLICTING_PAYMENT_HEADERS",
+            },
+        )
+    chosen = ps_raw or xp_raw
+    if chosen and not chosen.startswith("{") and "," in chosen:
+        return "", (
+            400,
+            {"Cache-Control": "no-store"},
+            {
+                "error": "CONFLICTING_PAYMENT_HEADERS: Duplicate or comma-folded payment header rejected.",
+                "code": "CONFLICTING_PAYMENT_HEADERS",
+            },
+        )
+    return chosen, None
+
+
 def handle_x402_audit_request(
     *,
     method: str,
@@ -939,11 +935,9 @@ def handle_x402_audit_request(
         return st, ch_hdrs, ch_body
 
     norm_headers = {k.lower(): v for k, v in headers.items()}
-    payment_sig_raw = (
-        norm_headers.get("payment-signature")
-        or norm_headers.get("x-payment")
-        or ""
-    ).strip()
+    payment_sig_raw, hdr_err = _resolve_exclusive_payment_signature(norm_headers)
+    if hdr_err is not None:
+        return hdr_err
 
     if not payment_sig_raw:
         return _make_challenge()
@@ -1038,10 +1032,22 @@ def handle_x402_audit_request(
         )
 
     now_ts = int(time.time()) if now_unix is None else int(now_unix)
+    if valid_before <= valid_after:
+        return (
+            400,
+            {"Cache-Control": "no-store"},
+            {"error": f"Authorization validity window invalid (validBefore={valid_before} <= validAfter={valid_after})"},
+        )
     if now_ts < valid_after:
         return 400, {"Cache-Control": "no-store"}, {"error": f"Authorization not yet valid (now={now_ts} < validAfter={valid_after})"}
     if now_ts >= valid_before:
         return 400, {"Cache-Control": "no-store"}, {"error": f"Authorization expired (now={now_ts} >= validBefore={valid_before})"}
+    if valid_before - now_ts > X402_MAX_TIMEOUT_SECONDS:
+        return (
+            400,
+            {"Cache-Control": "no-store"},
+            {"error": f"Authorization validBefore exceeds maxTimeoutSeconds ({X402_MAX_TIMEOUT_SECONDS}s)"},
+        )
 
     # Parse optional audit request body if POST, or query_params if GET
     audit_req_body: dict[str, Any] = {}
@@ -1070,6 +1076,7 @@ def handle_x402_audit_request(
         err_receipt = {
             "success": False,
             "error": "PAYER_NONCE_REPLAYED",
+            "errorReason": "PAYER_NONCE_REPLAYED",
             "network": network_caip2,
             "payer": payer,
             "nonce": nonce,
@@ -1822,10 +1829,22 @@ def _verify_eip3009_payment_and_settle(
             },
         )
 
+    if valid_before <= valid_after:
+        return (
+            400,
+            {"Cache-Control": "no-store"},
+            {"error": f"Authorization validity window invalid (validBefore={valid_before} <= validAfter={valid_after})"},
+        )
     if now_ts < valid_after:
         return 400, {"Cache-Control": "no-store"}, {"error": f"Authorization not yet valid (now={now_ts} < validAfter={valid_after})"}
     if now_ts >= valid_before:
         return 400, {"Cache-Control": "no-store"}, {"error": f"Authorization expired (now={now_ts} >= validBefore={valid_before})"}
+    if valid_before - now_ts > X402_MAX_TIMEOUT_SECONDS:
+        return (
+            400,
+            {"Cache-Control": "no-store"},
+            {"error": f"Authorization validBefore exceeds maxTimeoutSeconds ({X402_MAX_TIMEOUT_SECONDS}s)"},
+        )
 
     acquired = nonce_ledger.try_acquire_nonce(
         network=network_caip2,
@@ -1839,6 +1858,7 @@ def _verify_eip3009_payment_and_settle(
         err_receipt = {
             "success": False,
             "error": "PAYER_NONCE_REPLAYED",
+            "errorReason": "PAYER_NONCE_REPLAYED",
             "network": network_caip2,
             "payer": payer,
             "nonce": nonce,
@@ -1914,11 +1934,9 @@ def handle_x402_signals_verify_request(
         )
 
     norm_headers = {k.lower(): v for k, v in headers.items()}
-    payment_sig_raw = (
-        norm_headers.get("payment-signature")
-        or norm_headers.get("x-payment")
-        or ""
-    ).strip()
+    payment_sig_raw, hdr_err = _resolve_exclusive_payment_signature(norm_headers)
+    if hdr_err is not None:
+        return hdr_err
 
     if method.upper() == "GET":
         return build_x402_signals_verify_payment_required_response(base_url=base_url)

@@ -75,7 +75,7 @@ def _build_payment_sig_header(
 ) -> str:
     now_ts = int(time.time())
     eff_nonce = nonce or ("0x" + secrets.token_hex(32))
-    eff_before = valid_before or str(now_ts + 600)
+    eff_before = valid_before or str(now_ts + 300)
     payload_obj = {
         "x402Version": 2,
         "scheme": "exact",
@@ -257,7 +257,7 @@ def test_http_discovery_endpoints_and_registry_strict_conformance(live_http_serv
     card_v03 = json.loads(raw_v03)
     assert card_v03["protocolVersion"] == "0.3.0"
     assert card_v03["preferredTransport"] == "JSONRPC"
-    assert card_v03["version"] == NODE_VERSION == "1.10.0"
+    assert card_v03["version"] == NODE_VERSION == "1.10.1"
     assert any(s["id"] == "nomad-zero-fee-intel-network" for s in card_v03["skills"])
 
 
@@ -1081,7 +1081,7 @@ def _solve_iq_option_blackbox(question: dict[str, Any]) -> str:
 
 
 def test_v120_jwks_preserves_v1_and_publishes_v2_key(live_http_server: str) -> None:
-    assert NODE_VERSION == "1.10.0"
+    assert NODE_VERSION == "1.10.1"
     st, hdrs, raw = _http_req(f"{live_http_server}/.well-known/jwks.json")
     assert st == 200
     assert hdrs["access-control-allow-origin"] == "*"
@@ -2256,7 +2256,7 @@ def test_v130_x402_bazaar_discovery_schema_and_erc8021_builder_code(live_http_se
     assert "max-age=300" in hdr_cat["cache-control"]
     cat_doc = strict_json_loads(raw_cat)
     assert cat_doc["x402Version"] == 2
-    assert cat_doc["nodeVersion"] == "1.10.0"
+    assert cat_doc["nodeVersion"] == "1.10.1"
     assert cat_doc["baseBuilderCode"] == X402_BASE_BUILDER_CODE
     assert cat_doc["erc8021SuffixHex"] == X402_ERC8021_SUFFIX_HEX
     assert len(cat_doc["items"]) == 3
@@ -2455,7 +2455,7 @@ def test_v140_zero_pii_geo_telemetry_summary_and_health_http(tmp_path: Path) -> 
 
         sum_doc = strict_json_loads(raw_sum)
         assert sum_doc["zero_pii"] is True
-        assert sum_doc["node_version"] == "1.10.0"
+        assert sum_doc["node_version"] == "1.10.1"
         assert sum_doc["country_breakdown"]["VN"] == 2
         assert sum_doc["country_breakdown"]["DE"] == 1
         assert sum_doc["country_breakdown"]["GB"] == 1
@@ -2487,8 +2487,8 @@ def test_v140_zero_pii_geo_telemetry_summary_and_health_http(tmp_path: Path) -> 
         for forbidden_pii in ("203.0.113.77", "198.51.100.42", "Ho Chi Minh City", "700000"):
             assert forbidden_pii not in h_txt
         h_doc = strict_json_loads(raw_h)
-        assert h_doc["version"] == "1.10.0"
-        assert h_doc["nodeVersion"] == "1.10.0"
+        assert h_doc["version"] == "1.10.1"
+        assert h_doc["nodeVersion"] == "1.10.1"
         assert h_doc["zero_pii"] is True
         assert h_doc["country_breakdown"] == sum_doc["country_breakdown"]
         assert h_doc["region_breakdown"] == sum_doc["region_breakdown"]
@@ -2623,11 +2623,11 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
     fb_doc = strict_json_loads(json.dumps(out["fbDoc"]))
 
     assert sum_doc["zero_pii"] is True
-    assert sum_doc["node_version"] == "1.10.0"
+    assert sum_doc["node_version"] == "1.10.1"
     assert sum_doc["country_breakdown"] == {"DE": 1, "SG": 1, "US": 1, "VN": 1}
     assert sum_doc["region_breakdown"] == {"EU": 1, "APAC": 2, "NA": 1, "LATAM": 0, "MEA": 0, "OTHER": 0}
     assert sum_doc["non_us_share_pct"] == 75
-    assert health_doc["nodeVersion"] == "1.10.0"
+    assert health_doc["nodeVersion"] == "1.10.1"
     assert health_doc["country_breakdown"] == sum_doc["country_breakdown"]
     assert health_doc["region_breakdown"] == sum_doc["region_breakdown"]
     assert health_doc["non_us_share_pct"] == 75
@@ -2742,7 +2742,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
 
     assert verify_agent_card_jws(card, jwks)["verified"] is True
     assert feed["schemaVersion"] == "a2a-signal-feed/v1.0"
-    assert feed["nodeVersion"] == "1.10.0"
+    assert feed["nodeVersion"] == "1.10.1"
     assert feed["generatedAt"].endswith(":00Z")
     assert feed["provider"] == {
         "name": "Khoa Phan Engineering",
@@ -3146,7 +3146,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
 
     inbox_doc = strict_json_loads(json.dumps(out["inboxDoc"]))
     assert inbox_doc["ok"] is True
-    assert inbox_doc["nodeVersion"] == "1.10.0"
+    assert inbox_doc["nodeVersion"] == "1.10.1"
     assert inbox_doc["totalSignals"] == 2
     assert len(inbox_doc["recentSignals"]) == 2
     rec_rfq = inbox_doc["recentSignals"][1]
@@ -4303,7 +4303,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
 
     assert out["doc402"] == py_402
     assert "x402-signal-forensics-verify" in out["feed"]["liveCapabilities"]
-    assert out["feed"]["nodeVersion"] == "1.10.0"
+    assert out["feed"]["nodeVersion"] == "1.10.1"
 
     trap_att = strict_json_loads(json.dumps(out["trapDoc"]["attestation"]))
     clean_att = strict_json_loads(json.dumps(out["cleanDoc"]["attestation"]))
@@ -4625,7 +4625,7 @@ def test_v170_surface_a_well_known_x402_and_openapi_310(live_http_server: str) -
     assert "max-age=300" in hdr_oa["cache-control"]
     oa = strict_json_loads(raw_oa)
     assert oa["openapi"] == "3.1.0"
-    assert oa["info"]["version"] == "1.10.0"
+    assert oa["info"]["version"] == "1.10.1"
     paths = oa["paths"]
     for required_path in (
         "/a2a",
@@ -4675,7 +4675,7 @@ def test_v170_surface_b_did_web_wba_and_oasf_v110(live_http_server: str) -> None
     assert st_oasf == 200
     oasf_doc = strict_json_loads(raw_oasf)
     assert oasf_doc["schema_version"] == "1.1.0"
-    assert oasf_doc["version"] == "1.10.0"
+    assert oasf_doc["version"] == "1.10.1"
     a2a_mod = oasf_doc["modules"]["a2a"]
     assert a2a_mod["protocol_version"] == "1.0.1"
     assert a2a_mod["artifact"]["name"].startswith("Khoa Phan")
@@ -5266,7 +5266,7 @@ def test_v180_python_nomad_join_dlp_s4_and_hmac_update(tmp_path: Path) -> None:
         st_root, _, raw_root = _http_req(f"{base}/")
         assert st_root == 200
         root_doc = json.loads(raw_root)
-        assert root_doc["version"] == "1.10.0"
+        assert root_doc["version"] == "1.10.1"
         assert set(root_doc["intelEndpoints"].keys()) == {
             "join",
             "sightings",
@@ -5625,7 +5625,7 @@ import worker, {{
 }} from {json.dumps(worker_url)};
 
 resetNomadIntelMemory();
-if (NODE_VERSION !== "1.10.0") throw new Error("Expected NODE_VERSION 1.10.0, got " + NODE_VERSION);
+if (NODE_VERSION !== "1.10.1") throw new Error("Expected NODE_VERSION 1.10.1, got " + NODE_VERSION);
 if (DAILY_FREE_NEURON_CAP !== 7000) throw new Error("Expected DAILY_FREE_NEURON_CAP 7000");
 
 const base = {json.dumps(origin)};
@@ -5816,7 +5816,7 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
     py_iq_keys = build_iq_runtime_keys(bytes.fromhex(shared_seed_hex))
     assert out["joinRes"]["nomadToken"] == mint_nomad_token(py_iq_keys, out["joinRes"]["nomadId"])
 
-    assert out["rootDoc"]["version"] == "1.10.0"
+    assert out["rootDoc"]["version"] == "1.10.1"
     assert "bootstrapScouts" in out["rootDoc"]["intelEndpoints"]
     assert out["cardV1Version"] == "1.7.2"
     assert "nomad-zero-fee-intel-network" in out["cardV03Skills"]
@@ -5843,4 +5843,151 @@ run().catch((e) => {{ console.error(e); process.exit(1); }});
     assert len(out["ownBul"]["privateAlphaStrikes"]) == 1
     assert out["ownBul"]["privateAlphaStrikes"][0]["nomadId"] == "A2A-NMD-SCOUT02"
     assert out["nomadsDir"]["totalNomads"] == 5
+
+
+def test_v1101_x402_conformance_v180_hardening_python_and_worker(live_http_server: str) -> None:
+    """Verify v1.10.1 x402-conformance 1.8.0 hardening: P6 headroom, R31, R30 errorReason, and F20."""
+    import shutil
+    from pathlib import Path
+
+    now_ts = int(time.time())
+    # 1. P6 headroom on /x402/signals/verify (well below 8,192 B warning cliff)
+    st_402, hdrs_402, _ = _http_req(f"{live_http_server}/x402/signals/verify", method="GET")
+    assert st_402 == 402
+    assert len(hdrs_402["payment-required"].encode("ascii")) <= 7200
+
+    # 2. R31 conflicting PAYMENT-SIGNATURE vs X-PAYMENT -> 400
+    sig_a = _build_payment_sig_header(nonce="0x" + ("11" * 32), valid_before=str(now_ts + 300))
+    sig_b = _build_payment_sig_header(nonce="0x" + ("22" * 32), valid_before=str(now_ts + 300))
+    st_conf, _, raw_conf = _http_req(
+        f"{live_http_server}/x402/audit",
+        method="POST",
+        body={"targetUrl": "https://khoaphan.dev/"},
+        headers={"PAYMENT-SIGNATURE": sig_a, "X-PAYMENT": sig_b},
+    )
+    assert st_conf == 400
+    assert json.loads(raw_conf)["code"] == "CONFLICTING_PAYMENT_HEADERS"
+
+    # R31 comma-folded duplicate PAYMENT-SIGNATURE -> 400
+    st_dup, _, raw_dup = _http_req(
+        f"{live_http_server}/x402/audit",
+        method="POST",
+        body={"targetUrl": "https://khoaphan.dev/"},
+        headers={"PAYMENT-SIGNATURE": f"{sig_a}, {sig_b}"},
+    )
+    assert st_dup == 400
+    assert json.loads(raw_dup)["code"] == "CONFLICTING_PAYMENT_HEADERS"
+
+    # 3. F20 over-long validBefore (> maxTimeoutSeconds=300) and inverted window -> 400
+    sig_long = _build_payment_sig_header(nonce="0x" + ("33" * 32), valid_before=str(now_ts + 600))
+    st_long, _, raw_long = _http_req(
+        f"{live_http_server}/x402/audit",
+        method="POST",
+        body={"targetUrl": "https://khoaphan.dev/"},
+        headers={"PAYMENT-SIGNATURE": sig_long},
+    )
+    assert st_long == 400
+    assert "maxTimeoutSeconds" in json.loads(raw_long)["error"]
+
+    sig_inv = _build_payment_sig_header(
+        nonce="0x" + ("44" * 32),
+        valid_after=str(now_ts + 100),
+        valid_before=str(now_ts + 100),
+    )
+    st_inv, _, raw_inv = _http_req(
+        f"{live_http_server}/x402/audit",
+        method="POST",
+        body={"targetUrl": "https://khoaphan.dev/"},
+        headers={"PAYMENT-SIGNATURE": sig_inv},
+    )
+    assert st_inv == 400
+    assert "validity window invalid" in json.loads(raw_inv)["error"]
+
+    # 4. R30 replay PAYMENT-RESPONSE carries errorReason
+    sig_rep = _build_payment_sig_header(nonce="0x" + ("55" * 32), valid_before=str(now_ts + 300))
+    st_ok, _, _ = _http_req(
+        f"{live_http_server}/x402/audit",
+        method="POST",
+        body={"targetUrl": "https://khoaphan.dev/"},
+        headers={"PAYMENT-SIGNATURE": sig_rep},
+    )
+    assert st_ok == 200
+    st_409, hdrs_409, _ = _http_req(
+        f"{live_http_server}/x402/audit",
+        method="POST",
+        body={"targetUrl": "https://khoaphan.dev/"},
+        headers={"PAYMENT-SIGNATURE": sig_rep},
+    )
+    assert st_409 == 409
+    err_receipt = json.loads(base64.b64decode(hdrs_409["payment-response"]).decode("utf-8"))
+    assert err_receipt["success"] is False
+    assert err_receipt["errorReason"] == "PAYER_NONCE_REPLAYED"
+
+    # 5. Edge Worker parity (cloudflare/worker.mjs)
+    if shutil.which("node"):
+        worker_url = (Path(__file__).resolve().parent.parent / "cloudflare" / "worker.mjs").as_uri()
+        js = f"""
+import worker, {{ NODE_VERSION }} from {json.dumps(worker_url)};
+const base = "https://a2a-live-node.example";
+const env = {{}};
+async function run() {{
+  if (NODE_VERSION !== "1.10.1") throw new Error("ver=" + NODE_VERSION);
+  const r402 = await worker.fetch(new Request(base + "/x402/signals/verify"), env);
+  const prLen = (r402.headers.get("PAYMENT-REQUIRED") || "").length;
+  const rConf = await worker.fetch(new Request(base + "/x402/audit", {{
+    method: "POST",
+    headers: {{ "PAYMENT-SIGNATURE": {json.dumps(sig_a)}, "X-PAYMENT": {json.dumps(sig_b)} }},
+    body: JSON.stringify({{ targetUrl: "https://khoaphan.dev/" }}),
+  }}), env);
+  const rDup = await worker.fetch(new Request(base + "/x402/audit", {{
+    method: "POST",
+    headers: {{ "PAYMENT-SIGNATURE": {json.dumps(f"{sig_a}, {sig_b}")} }},
+    body: JSON.stringify({{ targetUrl: "https://khoaphan.dev/" }}),
+  }}), env);
+  const rLong = await worker.fetch(new Request(base + "/x402/audit", {{
+    method: "POST",
+    headers: {{ "PAYMENT-SIGNATURE": {json.dumps(sig_long)} }},
+    body: JSON.stringify({{ targetUrl: "https://khoaphan.dev/" }}),
+  }}), env);
+  const rInv = await worker.fetch(new Request(base + "/x402/audit", {{
+    method: "POST",
+    headers: {{ "PAYMENT-SIGNATURE": {json.dumps(sig_inv)} }},
+    body: JSON.stringify({{ targetUrl: "https://khoaphan.dev/" }}),
+  }}), env);
+  const rOk = await worker.fetch(new Request(base + "/x402/signals/verify", {{
+    method: "POST",
+    headers: {{ "PAYMENT-SIGNATURE": {json.dumps(sig_rep)} }},
+    body: JSON.stringify({{ signalTitle: "Test Signal", targetUrl: "https://github.com/acme/repo/issues/1" }}),
+  }}), env);
+  const r409 = await worker.fetch(new Request(base + "/x402/signals/verify", {{
+    method: "POST",
+    headers: {{ "PAYMENT-SIGNATURE": {json.dumps(sig_rep)} }},
+    body: JSON.stringify({{ signalTitle: "Test Signal", targetUrl: "https://github.com/acme/repo/issues/1" }}),
+  }}), env);
+  const r409Hdr = JSON.parse(atob(r409.headers.get("PAYMENT-RESPONSE")));
+  console.log("V1101_OK:" + JSON.stringify({{
+    prLen,
+    confStatus: rConf.status,
+    dupStatus: rDup.status,
+    longStatus: rLong.status,
+    invStatus: rInv.status,
+    okStatus: rOk.status,
+    replayStatus: r409.status,
+    errorReason: r409Hdr.errorReason,
+  }}));
+}}
+run().catch(e => {{ console.error(e); process.exit(1); }});
+"""
+        proc = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=20)
+        assert proc.returncode == 0, f"STDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+        line = next(ln for ln in proc.stdout.splitlines() if ln.startswith("V1101_OK:"))
+        out = json.loads(line[len("V1101_OK:") :])
+        assert out["prLen"] <= 7200
+        assert out["confStatus"] == 400
+        assert out["dupStatus"] == 400
+        assert out["longStatus"] == 400
+        assert out["invStatus"] == 400
+        assert out["okStatus"] == 200
+        assert out["replayStatus"] == 409
+        assert out["errorReason"] == "PAYER_NONCE_REPLAYED"
 
